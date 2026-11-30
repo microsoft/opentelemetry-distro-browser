@@ -319,7 +319,9 @@ it("removes only its own old renewal when identity changes inside a direct cooki
   });
   const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
   await session.start();
-  session.getSessionId();
+  const id = session.getSessionId();
+  expect(id).not.toBe("backup");
+  expect(session.getSessionId()).toBe(id);
   session.backup();
   expect(values.get(key) ?? "").not.toContain("backup|");
   session.shutdown();
@@ -591,7 +593,7 @@ it("preserves a newer session written inside the invalidated direct renewal hook
   });
   const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
   await session.start();
-  session.getSessionId();
+  expect(session.getSessionId()).toBe("new-session");
   expect(values.get(key)).toBe(newer);
   session.backup();
   expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1]).id).toBe("new-session");

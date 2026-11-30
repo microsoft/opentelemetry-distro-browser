@@ -9,10 +9,9 @@ import type {
 
 export type CookieReadResult = { success: true; value: string } | { success: false };
 
-type CookieOperation = { value: string; formatted: string; remove: boolean; scope?: string };
+type CookieOperation = { value: string; formatted: string; remove: boolean; scope: string };
 type CookieReplay = {
-  name: string;
-  scope?: string;
+  scope: string;
   cleanup?: () => boolean;
   cancelledValue?: string;
   replacement?: CookieOperation;
@@ -84,7 +83,7 @@ export function createCookieManager(
   const ignored = new Set(settings.ignoreCookies);
   const blocked = new Set(settings.blockedCookies);
   const pending = new Map<string, CookieOperation>();
-  const pendingCleanup = new Map<string, { value: string; replace?: CookieOperation }>();
+  const pendingCleanup = new Map<string, CookieReplay>();
   let enabled = settings.enabled !== false;
   let everEnabled = enabled;
   let stopped = false;
@@ -127,25 +126,46 @@ export function createCookieManager(
     return `${domain ? `; domain=${domain}` : ""}; path=${path}`;
   }
 
-  function deletion(scope = attributes(settings.domain, settings.path || "/")): string {
-    const secure = typeof location !== "undefined" && location.protocol === "https:";
-    return `; expires=Thu, 01 Jan 1970 00:00:01 GMT; max-age=0${secure ? "; secure; SameSite=None" : ""}${scope}`;
+  const defaultScope = attributes(settings.domain, settings.path || "/");
+
+  function secureAttributes(): string {
+    return globalThis.location?.protocol === "https:" ? "; secure; SameSite=None" : "";
   }
 
-  function validPrefixScope(name: string, path?: string, domain?: string): boolean {
+  function deletion(scope: string): string {
+    return `; expires=Thu, 01 Jan 1970 00:00:01 GMT; max-age=0${secureAttributes()}${scope}`;
+  }
+
+  function canObserve(scope: string): boolean {
+    const path = scope.slice(scope.indexOf("; path=") + 7).trim();
+    const url = globalThis.location?.pathname;
     return (
-      !name.startsWith("__Host-") ||
-      (!(domain || settings.domain) && (path || settings.path || "/") === "/")
+      !!settings.getCookie ||
+      !path.startsWith("/") ||
+      !url ||
+      url === path ||
+      url.startsWith(path.endsWith("/") ? path : `${path}/`)
     );
+  }
+
+  function validName(name: string): boolean {
+    return typeof name === "string" && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name);
   }
 
   function validScope(name: string, path?: string, domain?: string): boolean {
     return (
-      typeof name === "string" &&
-      /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) &&
+      validName(name) &&
       (path === undefined || (typeof path === "string" && safeAttribute(path))) &&
-      (domain === undefined || (typeof domain === "string" && safeAttribute(domain)))
+      (domain === undefined || (typeof domain === "string" && safeAttribute(domain))) &&
+      (!name.startsWith("__Host-") ||
+        (!(domain || settings.domain) && (path || settings.path || "/") === "/"))
     );
+  }
+
+  function supersedeCleanup(name: string, cleanup: CookieReplay | undefined, scope: string): void {
+    if (sameScope(cleanup?.scope, scope) && pendingCleanup.get(name) === cleanup) {
+      pendingCleanup.delete(name);
+    }
   }
 
   function store(
@@ -153,39 +173,41 @@ export function createCookieManager(
     value: string,
     formatted: string,
     remove: boolean,
-    scope?: string,
+    scope: string,
   ): boolean {
     invalidateRead(name);
+    if (!enabled && settings.disableCookieDefer) return false;
+    const operation = { value, formatted, remove, scope };
     const pendingRemoval = pendingCleanup.get(name);
+    const replay = inFlightReplays.get(name);
+    // Delete before re-inserting so flush order reflects the latest operation per name.
+    pending.delete(name);
     if (enabled) {
-      // A newer explicit operation supersedes even an in-flight or failed replay.
-      pending.delete(name);
-      const replay = inFlightReplays.get(name);
       const cleanup = replay?.cleanup;
       const replacement = replay?.replacement;
       const accepted = write(name, formatted, remove);
-      if (accepted && pendingCleanup.get(name) === pendingRemoval) pendingCleanup.delete(name);
-      if (accepted && replay?.cancelledValue !== undefined && replay.replacement === replacement) {
+      if (accepted) supersedeCleanup(name, pendingRemoval, scope);
+      if (
+        accepted &&
+        replay?.cancelledValue !== undefined &&
+        replay.replacement === replacement &&
+        sameScope(replay.scope, scope)
+      ) {
         // If the outer hook later writes the cancelled value, replay the newest accepted operation.
-        replay.replacement = { value, formatted, remove, scope };
+        replay.replacement = operation;
       }
       if (accepted && !remove && replay && replay.cleanup === cleanup) {
         replay.cleanup = undefined;
       }
       return accepted;
     }
-    if (settings.disableCookieDefer) return false;
-    pendingCleanup.delete(name);
-    const replay = inFlightReplays.get(name);
     if (!remove && replay) replay.cleanup = undefined;
-    // Delete before re-inserting so flush order also reflects the latest operation per name.
-    pending.delete(name);
-    pending.set(name, { value, formatted, remove, scope });
+    pending.set(name, operation);
     return true;
   }
 
   function read(name: string, requireStable?: boolean): CookieReadResult {
-    if (stopped || !validScope(name) || ignored.has(name)) return { success: true, value: "" };
+    if (stopped || !validName(name) || ignored.has(name)) return { success: true, value: "" };
     if (!enabled) return { success: true, value: pending.get(name)?.value ?? "" };
     if (requireStable && observations.has(name)) return { success: false };
     if (requireStable) observations.set(name, true);
@@ -207,57 +229,59 @@ export function createCookieManager(
     }
   }
 
-  function removeIfValue(name: string, value: string, replace?: CookieOperation): boolean {
+  function removeIfValue(name: string, value: string): boolean {
     try {
-      return correctValue(name, value, replace);
+      return correctValue(name, value);
     } finally {
       // A nested opt-in must flush deferred writes after the outermost correction unwinds.
       if (enabled && replayRequested && !inFlightReplays.size && !replaying) setEnabled(true);
     }
   }
 
-  function correctValue(name: string, value: string, replace?: CookieOperation): boolean {
+  function correctValue(name: string, value: string): boolean {
     // One correction and one follow-up per call; further re-entry is retained for a later retry.
     for (let pass = 0; pass < 2; pass++) {
       if (!enabled || stopped || inFlightReplays.has(name)) return false;
-      const cleanup = pendingCleanup.get(name);
-      const current = read(name, true);
-      // Hooks can change access or write a newer cookie before returning their earlier observation.
-      if (!enabled || stopped || !current.success) return false;
-      if (current.value !== value) {
-        if (cleanup?.value === value && pendingCleanup.get(name) === cleanup) {
-          pendingCleanup.delete(name);
-        }
-        return true;
+      const retained = pendingCleanup.get(name);
+      const cleanup = retained?.cancelledValue === value ? retained : undefined;
+      const scope = cleanup?.scope ?? defaultScope;
+      // Only a tracked replay may be corrected without observing its value. Name-only reads
+      // cannot see off-path browser cookies or distinguish scopes among visible duplicates.
+      let matches = true;
+      if (!cleanup || canObserve(scope)) {
+        const current = read(name, true);
+        if (!enabled || stopped || !current.success) return false;
+        matches = current.value === value;
       }
-      const operation = replace ??
-        (cleanup?.value === value ? cleanup.replace : undefined) ?? {
-          value: "",
-          formatted: deletion(),
-          remove: true,
-        };
+      const operation = cleanup?.replacement ?? {
+        value: "",
+        formatted: deletion(scope),
+        remove: true,
+        scope,
+      };
       const correction: CookieReplay = {
-        name,
-        scope: operation.scope,
+        scope,
         cancelledValue: operation.value,
       };
-      let success: boolean;
-      inFlightReplays.set(name, correction);
-      correctionDepth++;
-      try {
-        success = write(name, operation.formatted, operation.remove);
-        correction.cleanup?.();
-      } finally {
-        correctionDepth--;
-        inFlightReplays.delete(name);
+      let success = true;
+      if (matches) {
+        inFlightReplays.set(name, correction);
+        correctionDepth++;
+        try {
+          success = write(name, operation.formatted, operation.remove);
+          correction.cleanup?.();
+        } finally {
+          correctionDepth--;
+          inFlightReplays.delete(name);
+        }
       }
       if (correction.replacement) {
         value = operation.value;
-        replace = correction.replacement;
-        if (pending.has(name)) return false;
-        if (!stopped) pendingCleanup.set(name, { value, replace });
+        if (stopped || sameScope(pending.get(name)?.scope, scope)) return false;
+        correction.cleanup = undefined;
+        pendingCleanup.set(name, correction);
       } else {
-        if (success && cleanup?.value === value && pendingCleanup.get(name) === cleanup) {
+        if (success && cleanup && pendingCleanup.get(name) === cleanup) {
           pendingCleanup.delete(name);
         }
         return success;
@@ -280,7 +304,9 @@ export function createCookieManager(
         // Retry interrupted conditional cleanup before replaying newer deferred operations.
         for (const [name, cleanup] of Array.from(pendingCleanup)) {
           if (stopped || !enabled) break;
-          if (pendingCleanup.get(name) === cleanup) removeIfValue(name, cleanup.value);
+          if (pendingCleanup.get(name) === cleanup && cleanup.cancelledValue !== undefined) {
+            removeIfValue(name, cleanup.cancelledValue);
+          }
         }
         // Snapshot for a bounded pass; keep failures and unattempted operations for recovery.
         const attempted = new Set<CookieOperation>();
@@ -291,21 +317,19 @@ export function createCookieManager(
             attempted.add(operation);
             const replay: CookieReplay | undefined = operation.remove
               ? undefined
-              : { name, scope: operation.scope };
+              : { scope: operation.scope };
+            const cleanup = pendingCleanup.get(name);
             if (replay) inFlightReplays.set(name, replay);
             const success = write(name, operation.formatted, operation.remove);
+            if (success) supersedeCleanup(name, cleanup, operation.scope);
             // A hook may finish writing after a nested purge. Honor that purge once more,
             // unless a newer same-name write superseded it while the hook was running.
             replay?.cleanup?.();
             inFlightReplays.delete(name);
             if (replay?.cancelledValue !== undefined) {
-              if (!stopped) {
-                pendingCleanup.set(name, {
-                  value: replay.cancelledValue,
-                  replace: replay.replacement,
-                });
-              }
-              removeIfValue(name, replay.cancelledValue, replay.replacement);
+              replay.cleanup = undefined;
+              if (!stopped) pendingCleanup.set(name, replay);
+              removeIfValue(name, replay.cancelledValue);
             }
             // Hooks (including diagnostics) can re-enter, replace, purge, or stop the manager.
             if (pending.get(name) !== operation) continue;
@@ -371,7 +395,6 @@ export function createCookieManager(
       if (
         stopped ||
         !validScope(name, path, domain) ||
-        !validPrefixScope(name, path, domain) ||
         typeof value !== "string" ||
         !safeAttribute(value) ||
         ignored.has(name) ||
@@ -387,11 +410,8 @@ export function createCookieManager(
           if (!Number.isFinite(expiry.getTime())) return false;
           formatted += `; expires=${expiry.toUTCString()}; max-age=${Math.floor(maxAgeSec)}`;
         }
-        if (typeof location !== "undefined" && location.protocol === "https:") {
-          formatted += "; secure; SameSite=None";
-        }
         const scope = attributes(domain || settings.domain, path || settings.path || "/");
-        formatted += scope;
+        formatted += secureAttributes() + scope;
         // Browsers silently reject oversized cookies. Report failure before accepting/deferring
         // one so identity replacement can remove a previously persisted login.
         if (new TextEncoder().encode(`${name}=${formatted}`).byteLength > 4096) return false;
@@ -400,9 +420,9 @@ export function createCookieManager(
     },
     del(name, path) {
       if (stopped && !everEnabled) return false;
-      if (!validScope(name, path) || !validPrefixScope(name, path)) return false;
+      if (!validScope(name, path)) return false;
       // Shutdown discards deferred operations, but explicit cleanup must remain available.
-      const scope = attributes(settings.domain, path || settings.path || "/");
+      const scope = path ? attributes(settings.domain, path) : defaultScope;
       const formatted = deletion(scope);
       if (stopped) return write(name, formatted, true);
       return store(name, "", formatted, true, scope);
@@ -411,9 +431,10 @@ export function createCookieManager(
       // Cleanup bypasses enabled, ignored/blocked lists and shutdown, and cannot resurrect a write.
       invalidateRead(name);
       pending.delete(name);
-      pendingCleanup.delete(name);
-      if (!validScope(name, path) || !validPrefixScope(name, path)) return false;
-      const formatted = deletion(attributes(settings.domain, path || settings.path || "/"));
+      if (!validScope(name, path)) return false;
+      const scope = path ? attributes(settings.domain, path) : defaultScope;
+      if (sameScope(pendingCleanup.get(name)?.scope, scope)) pendingCleanup.delete(name);
+      const formatted = deletion(scope);
       const replay = inFlightReplays.get(name);
       if (replay) {
         // Purge supersedes prior replacement writes; remove a cancelled replay at its own scope.
@@ -437,6 +458,14 @@ export function createCookieManager(
       replayFailureHandler = undefined;
     },
   };
+}
+
+function sameScope(first: string | undefined, second: string): boolean {
+  return first === second || (first !== undefined && normalize(first) === normalize(second));
+}
+
+function normalize(scope: string): string {
+  return scope.replace(/^; domain=\.?[^;]*/, (domain) => domain.toLowerCase().replace("=.", "="));
 }
 
 function safeAttribute(value: string): boolean {

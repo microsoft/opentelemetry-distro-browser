@@ -90,6 +90,61 @@ it("uses the configured path for actual host-only cookie deletion", () => {
   expect(manager.get("otel-cookie-manager-test")).toBe("");
 });
 
+it.each([
+  { visible: true, retry: false, overwrite: false },
+  { visible: false, retry: false, overwrite: false },
+  { visible: false, retry: true, overwrite: false },
+  { visible: true, retry: false, overwrite: true },
+  { visible: true, retry: true, overwrite: true },
+])(
+  "cleans up only the cancelled scope ($visible, $retry, $overwrite)",
+  ({ visible, retry, overwrite }) => {
+    const name = "otel-cookie-manager-test";
+    const path = visible ? "/" : "/__otel_off_path__";
+    let deny = retry;
+    const delCookie = vi.fn((name: string, formatted: string) => {
+      if (deny) throw new Error("delete denied");
+      document.cookie = `${name}=${formatted}`;
+    });
+    const cookies = createCookieManager({
+      enabled: false,
+      path: visible ? "/__otel_other_path__" : "/",
+      setCookie(name, formatted) {
+        if (formatted.startsWith("rejected;")) cookies.cancelPending(name, "rejected");
+        document.cookie = `${name}=${formatted}`;
+        if (overwrite && !retry) document.cookie = `${name}=newer; path=${path}`;
+      },
+      delCookie,
+    });
+    const originalUrl = location.href;
+    const state = history.state;
+    if (!visible) document.cookie = `${name}=unrelated; path=/`;
+    try {
+      cookies.set(name, "rejected", undefined, undefined, path);
+      cookies.setEnabled(true);
+      if (retry) {
+        cookies.set(name, "unrelated");
+        if (overwrite) document.cookie = `${name}=newer; path=${path}`;
+        deny = false;
+        cookies.setEnabled(true);
+      }
+      expect(delCookie).toHaveBeenCalledTimes((retry ? 2 : 1) - Number(overwrite));
+      if (delCookie.mock.calls.length) {
+        expect(delCookie).toHaveBeenLastCalledWith(name, expect.stringContaining(`; path=${path}`));
+      }
+      if (!visible) history.replaceState(state, "", path);
+      expect(document.cookie.split("; ").filter((part) => part.startsWith(`${name}=`))).toEqual([
+        ...(overwrite ? [`${name}=newer`] : []),
+        ...(!visible ? [`${name}=unrelated`] : []),
+      ]);
+    } finally {
+      if (!visible) history.replaceState(state, "", originalUrl);
+      document.cookie = `${name}=; max-age=0; path=${path}`;
+      cookies.shutdown();
+    }
+  },
+);
+
 it("avoids cookie support probes when disabled without any hooks", () => {
   const read = vi.spyOn(document, "cookie", "get");
   const write = vi.spyOn(document, "cookie", "set");
@@ -100,6 +155,32 @@ it("avoids cookie support probes when disabled without any hooks", () => {
   expect(manager.del("name")).toBe(true);
   expect(read).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("preserves a newer off-path cookie on retry (custom read: %s)", (custom) => {
+  let value = "";
+  const delCookie = vi.fn(() => {
+    throw new Error("delete denied");
+  });
+  const cookies = createCookieManager({
+    enabled: false,
+    getCookie: custom ? () => value : undefined,
+    setCookie(name, formatted) {
+      value = formatted.split(";")[0]!;
+      if (value === "rejected") cookies.cancelPending(name, value);
+    },
+    delCookie,
+  });
+  const path = "/__otel_off_path__";
+  cookies.set("name", "rejected", undefined, ".Example.test", path);
+  cookies.setEnabled(true);
+  expect(delCookie).toHaveBeenCalledOnce();
+  if (custom) value = "newer";
+  else cookies.set("name", "newer", undefined, "example.test", path);
+  cookies.setEnabled(true);
+  expect(value).toBe("newer");
+  expect(delCookie).toHaveBeenCalledOnce();
+  cookies.shutdown();
 });
 
 it.each([false, true])(

@@ -344,6 +344,14 @@ export function createSession(
     // Bind previously identity-disabled sessions, but never relabel an already known owner.
     if (sessionOwner == null) sessionOwner = owner;
   }
+  function recoverSession(): void {
+    if (!readFailed) return;
+    const restored = restore();
+    if (readFailed) return;
+    currentSession = restored ?? undefined;
+    lastCookieWrite = undefined;
+    resetManager();
+  }
   return {
     start: () => manager.start(),
     shutdown: () => manager.shutdown(),
@@ -373,26 +381,19 @@ export function createSession(
       if (restoring) return (currentSession ?? manager.getSession()).id;
       refreshOwner();
       removeRejectedCookie();
-      if (readFailed) {
-        const restored = restore();
-        if (!readFailed) {
-          currentSession = restored ?? undefined;
-          lastCookieWrite = undefined;
-          resetManager();
-        }
-      }
+      recoverSession();
       const session = currentSession ?? manager.getSession();
       const now = Date.now();
       if (expired(session, now)) {
         currentSession = undefined;
         resetManager();
-        return manager.getSession().id;
-      }
-      if (cookies || now !== lastActivityTimestamp) {
+      } else if (cookies || now !== lastActivityTimestamp) {
         lastActivityTimestamp = now;
         save(session);
       }
-      return session.id;
+      // Persistence hooks can invalidate the restored session and select a newer one.
+      if (!currentSession) recoverSession();
+      return (currentSession ?? manager.getSession()).id;
     },
   };
 }

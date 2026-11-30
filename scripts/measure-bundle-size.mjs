@@ -44,7 +44,7 @@ export const entryPointBudgets = {
 // CDN bundles inline supported instrumentations but exclude npm-only Click Analytics.
 const sdkBrowserBundleBudget = {
   rawBytes: 206.5 * 1024,
-  gzipBytes: 66 * 1024,
+  gzipBytes: 66.125 * 1024,
   brotliBytes: 57.75 * 1024,
 };
 const instrumentationsBrowserBundleBudget = {

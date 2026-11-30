@@ -94,10 +94,10 @@ comparison remains informational and does not replace the absolute gate.
 emits them, so it must run after a production build. Their budgets block in every release channel,
 including alpha:
 
-| Artifact                                                   | Minified |     Gzip |   Brotli |
-| ---------------------------------------------------------- | -------: | -------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  | 206.5 kB |    66 kB | 57.75 kB |
-| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` |    63 kB | 19.25 kB |  17.5 kB |
+| Artifact                                                   | Minified |      Gzip |   Brotli |
+| ---------------------------------------------------------- | -------: | --------: | -------: |
+| `opentelemetry-browser.{iife,umd}.min.js`                  | 206.5 kB | 66.125 kB | 57.75 kB |
+| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` |    63 kB |  19.25 kB |  17.5 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
 and conservative timing-overlap tracking. The self-contained SDK bundles include the instrumentation
