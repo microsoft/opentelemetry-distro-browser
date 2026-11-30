@@ -651,6 +651,34 @@ it("does not conditionally delete a newer write made by its read hook", () => {
   cookies.shutdown();
 });
 
+it("keeps public reads valid when a read hook writes a different cookie", () => {
+  const cookies = createCookieManager({
+    getCookie() {
+      cookies.set("other", "newer");
+      return "current";
+    },
+    setCookie() {},
+  });
+  expect(cookies.get("name")).toBe("current");
+  cookies.shutdown();
+});
+
+it("does not conditionally delete a newer write made by a document.cookie getter", () => {
+  let value = "old";
+  const cookies = createCookieManager({
+    setCookie: (_name, formatted) => (value = formatted.split(";")[0]!),
+    delCookie: () => (value = ""),
+  });
+  vi.spyOn(document, "cookie", "get").mockImplementation(() => {
+    const observed = value;
+    cookies.set("name", "newer");
+    return `name=${observed}`;
+  });
+  expect(cookies.removeIfValue("name", "old")).toBe(false);
+  expect(value).toBe("newer");
+  cookies.shutdown();
+});
+
 it.each(["set", "defer", "purge"] as const)(
   "does not retry interrupted cleanup after a newer %s supersedes it",
   (action) => {

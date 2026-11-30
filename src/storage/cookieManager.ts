@@ -28,7 +28,7 @@ type CookieReplay = {
 export function createCookieManager(
   config?: MicrosoftOpenTelemetryBrowserCookieConfig,
 ): MicrosoftOpenTelemetryBrowserCookieManager & {
-  read(name: string): CookieReadResult;
+  read(name: string, requireStable?: boolean): CookieReadResult;
   isAccessEnabled(): boolean;
   cancelPending(name: string, value: string): void;
   removeIfValue(name: string, value: string): boolean;
@@ -89,7 +89,7 @@ export function createCookieManager(
   let everEnabled = enabled;
   let stopped = false;
   let replaying = false;
-  let mutationVersion = 0;
+  const observations = new Map<string, boolean>();
   const inFlightReplays = new Map<string, CookieReplay>();
   let correctionDepth = 0;
   let replayRequested = false;
@@ -110,13 +110,17 @@ export function createCookieManager(
   }
 
   function write(name: string, formatted: string, remove: boolean): boolean {
-    mutationVersion++;
+    invalidateRead(name);
     return attempt(() => {
       const hook = remove ? settings.delCookie : settings.setCookie;
       if (hook) hook(name, formatted);
       else document.cookie = `${name}=${formatted}`;
       return true;
     }, false);
+  }
+
+  function invalidateRead(name: string): void {
+    if (observations.has(name)) observations.set(name, false);
   }
 
   function attributes(domain: string | undefined, path: string): string {
@@ -151,7 +155,7 @@ export function createCookieManager(
     remove: boolean,
     scope?: string,
   ): boolean {
-    mutationVersion++;
+    invalidateRead(name);
     const pendingRemoval = pendingCleanup.get(name);
     if (enabled) {
       // A newer explicit operation supersedes even an in-flight or failed replay.
@@ -180,26 +184,27 @@ export function createCookieManager(
     return true;
   }
 
-  function read(name: string): CookieReadResult {
+  function read(name: string, requireStable?: boolean): CookieReadResult {
     if (stopped || !validScope(name) || ignored.has(name)) return { success: true, value: "" };
     if (!enabled) return { success: true, value: pending.get(name)?.value ?? "" };
-    return attempt<CookieReadResult>(
-      () => {
-        if (settings.getCookie) {
-          const value = settings.getCookie(name);
-          return typeof value === "string" ? { success: true, value } : { success: false };
-        }
+    if (requireStable && observations.has(name)) return { success: false };
+    if (requireStable) observations.set(name, true);
+    try {
+      const value = attempt(() => {
+        if (settings.getCookie) return settings.getCookie(name);
         for (const part of document.cookie.split(";")) {
           const cookie = part.trim();
           const separator = cookie.indexOf("=");
-          if (cookie.slice(0, separator) === name) {
-            return { success: true, value: cookie.slice(separator + 1) };
-          }
+          if (cookie.slice(0, separator) === name) return cookie.slice(separator + 1);
         }
-        return { success: true, value: "" };
-      },
-      { success: false },
-    );
+        return "";
+      }, undefined);
+      return (!requireStable || observations.get(name)) && typeof value === "string"
+        ? { success: true, value }
+        : { success: false };
+    } finally {
+      if (requireStable) observations.delete(name);
+    }
   }
 
   function removeIfValue(name: string, value: string, replace?: CookieOperation): boolean {
@@ -216,10 +221,9 @@ export function createCookieManager(
     for (let pass = 0; pass < 2; pass++) {
       if (!enabled || stopped || inFlightReplays.has(name)) return false;
       const cleanup = pendingCleanup.get(name);
-      const version = mutationVersion;
-      const current = read(name);
+      const current = read(name, true);
       // Hooks can change access or write a newer cookie before returning their earlier observation.
-      if (!enabled || stopped || version !== mutationVersion || !current.success) return false;
+      if (!enabled || stopped || !current.success) return false;
       if (current.value !== value) {
         if (cleanup?.value === value && pendingCleanup.get(name) === cleanup) {
           pendingCleanup.delete(name);
@@ -264,7 +268,7 @@ export function createCookieManager(
 
   function setEnabled(value: boolean): void {
     if (stopped || typeof value !== "boolean") return;
-    if (enabled !== value) mutationVersion++;
+    if (enabled !== value) for (const name of observations.keys()) invalidateRead(name);
     if (!value) replayRequested = false;
     if (value && correctionDepth) replayRequested = true;
     enabled = value;
@@ -335,7 +339,7 @@ export function createCookieManager(
     cancelPending(name, value) {
       const operation = pending.get(name);
       if (operation && !operation.remove && operation.value === value) {
-        mutationVersion++;
+        invalidateRead(name);
         pending.delete(name);
         const replay = inFlightReplays.get(name);
         if (replay) replay.cancelledValue = value;
@@ -405,7 +409,7 @@ export function createCookieManager(
     },
     purge(name, path) {
       // Cleanup bypasses enabled, ignored/blocked lists and shutdown, and cannot resurrect a write.
-      mutationVersion++;
+      invalidateRead(name);
       pending.delete(name);
       pendingCleanup.delete(name);
       if (!validScope(name, path) || !validPrefixScope(name, path)) return false;
@@ -425,7 +429,7 @@ export function createCookieManager(
       return write(name, formatted, true);
     },
     shutdown() {
-      mutationVersion++;
+      for (const name of observations.keys()) invalidateRead(name);
       stopped = true;
       enabled = false;
       pending.clear();

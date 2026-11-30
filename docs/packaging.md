@@ -79,7 +79,7 @@ Every executable published entry point has absolute minified, gzip and Brotli bu
 
 | Entry point          | Minified |     Gzip |  Brotli |
 | -------------------- | -------: | -------: | ------: |
-| `.`                  | 176.5 kB |    56 kB |   49 kB |
+| `.`                  |   177 kB |    56 kB |   49 kB |
 | `./instrumentations` | 78.25 kB | 29.75 kB | 26.5 kB |
 | `./debug`            |    16 kB |     6 kB |    5 kB |
 | `./snippet`          |     9 kB |     4 kB |  3.5 kB |
@@ -96,7 +96,7 @@ including alpha:
 
 | Artifact                                                   | Minified |     Gzip |   Brotli |
 | ---------------------------------------------------------- | -------: | -------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  |   206 kB |    66 kB | 57.75 kB |
+| `opentelemetry-browser.{iife,umd}.min.js`                  | 206.5 kB |    66 kB | 57.75 kB |
 | `opentelemetry-browser-instrumentations.{iife,umd}.min.js` |    63 kB | 19.25 kB |  17.5 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
@@ -109,7 +109,8 @@ the root allowance includes exact-value cleanup, bounded retries, and re-entrant
 These allowances also cover unresolved-owner tracking across cookie-access changes, suspension of
 unvalidated renewals, and retryable conditional cleanup that preserves newer writes after re-entry.
 Corrective writes and their later retries now coordinate nested operations per cookie name, with
-bounded follow-up recovery. The root and SDK ceilings include this recovery state. The snippet
+bounded follow-up recovery. The root and SDK ceilings include this recovery state and guards that
+reject stale cookie reads without invalidating reads when unrelated cookies change. The snippet
 allowance covers the current loader generator, including startup buffering and diagnostic
 console-level validation. These ceilings reflect measured production minified, gzip, and Brotli
 output, with a small allowance for build variation; the blocking size gates remain enabled.
