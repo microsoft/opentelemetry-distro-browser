@@ -23,6 +23,7 @@ import {
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
 import { redactUrl } from "../shared/urlRedaction.js";
+import { COMMONJS_API_BRIDGE_ENABLED, loadEsmApi } from "../shared/buildFeatures.js";
 import { acquireDiagnostics } from "../diagnostics.js";
 import { addInstance, noopLoggerProvider, noopTracerProvider } from "./instanceRouter.js";
 import {
@@ -108,6 +109,11 @@ export async function startTelemetryInstance(
   };
   try {
     diagnostics = options.diagnostics ?? (await acquireDiagnostics());
+    const esmApi =
+      COMMONJS_API_BRIDGE_ENABLED &&
+      (options.spanProcessors.length || options.logRecordProcessors.length)
+        ? await loadEsmApi()
+        : undefined;
     const resource = defaultResource().merge(resourceFromAttributes(options.resourceAttributes));
     if (options.spanProcessors.length) {
       const spanProcessors = options.spanProcessors.map((processor): SpanProcessor => ({
@@ -211,7 +217,7 @@ export async function startTelemetryInstance(
       );
     }
     removeCorrelation = options.correlation && addPageCorrelation(options.correlation);
-    removeInstance = addInstance({ tracerProvider, loggerProvider });
+    removeInstance = addInstance({ tracerProvider, loggerProvider }, esmApi);
   } catch (error) {
     stopped = true;
     removeCorrelation?.();

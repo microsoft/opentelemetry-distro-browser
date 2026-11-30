@@ -12,6 +12,8 @@ import {
   type LoggerProvider,
   type TracerProvider,
 } from "@opentelemetry/api";
+import type * as OpenTelemetryApi from "@opentelemetry/api";
+import { COMMONJS_API_BRIDGE_ENABLED } from "../shared/buildFeatures.js";
 import {
   deferGlobalRollback,
   getRegisteredGlobal,
@@ -81,7 +83,10 @@ function selectProvider<K extends keyof InstancePipelines>(
  * Adds an instance without replacing foreign providers.
  * Returns a removal callback. Acquired tracers and loggers stay bound to their instance.
  */
-export function addInstance(instance: InstancePipelines): () => void {
+export function addInstance(
+  instance: InstancePipelines,
+  esmApi?: Pick<typeof OpenTelemetryApi, "trace" | "logs" | "ProxyTracerProvider">,
+): () => void {
   const state = getRouter();
   let installedTrace: unknown;
   let installedLogs: unknown;
@@ -91,6 +96,8 @@ export function addInstance(instance: InstancePipelines): () => void {
       else logs.disable();
     }
   };
+  let connectTrace: (() => void) | undefined;
+  let connectLogs: (() => void) | undefined;
   try {
     const traceRegistration = getRegisteredGlobal("trace");
     if (
@@ -98,7 +105,19 @@ export function addInstance(instance: InstancePipelines): () => void {
       (!traceRegistration || traceRegistration !== state.traceRegistration)
     ) {
       // The API installs its local proxy before calling diagnostic callbacks.
-      if (!traceRegistration) installedTrace = trace.getTracerProvider();
+      if (!traceRegistration) {
+        installedTrace = trace.getTracerProvider();
+        if (COMMONJS_API_BRIDGE_ENABLED && esmApi && esmApi.trace !== trace) {
+          const proxy = esmApi.trace.getTracerProvider();
+          if (proxy instanceof esmApi.ProxyTracerProvider) {
+            connectTrace = () => {
+              if (getRegisteredGlobal("trace") === installedTrace) {
+                proxy.setDelegate(state.tracerRouter);
+              }
+            };
+          }
+        }
+      }
       if (!traceRegistration && trace.setGlobalTracerProvider(state.tracerRouter)) {
         state.traceRegistration = getRegisteredGlobal("trace");
       } else if (!traceRegistration || traceRegistration !== state.foreignTracerProvider) {
@@ -111,7 +130,20 @@ export function addInstance(instance: InstancePipelines): () => void {
       instance.loggerProvider &&
       (!logsRegistration || logsRegistration !== state.logsRegistration)
     ) {
-      if (!logsRegistration) installedLogs = state.loggerRouter;
+      if (!logsRegistration) {
+        installedLogs = state.loggerRouter;
+        if (COMMONJS_API_BRIDGE_ENABLED && esmApi && esmApi.logs !== logs) {
+          // API 1.10 has no public setter for a second copy's local logger proxy.
+          const proxy = esmApi.logs.getLoggerProvider() as LoggerProvider & {
+            _setDelegate?(provider: LoggerProvider): void;
+          };
+          connectLogs = () => {
+            if (getRegisteredGlobal("logs") === installedLogs) {
+              proxy._setDelegate?.(state.loggerRouter);
+            }
+          };
+        }
+      }
       if (!logsRegistration && logs.setGlobalLoggerProvider(state.loggerRouter)) {
         state.logsRegistration = getRegisteredGlobal("logs");
       } else if (!logsRegistration || logsRegistration !== state.foreignLoggerProvider) {
@@ -121,8 +153,10 @@ export function addInstance(instance: InstancePipelines): () => void {
     }
     state.reportedDrops.clear();
     state.running.push(instance);
-    if (installedTrace) deferGlobalRollback("trace", () => rollback("trace", installedTrace));
-    if (installedLogs) deferGlobalRollback("logs", () => rollback("logs", installedLogs));
+    if (installedTrace)
+      deferGlobalRollback("trace", () => rollback("trace", installedTrace), connectTrace);
+    if (installedLogs)
+      deferGlobalRollback("logs", () => rollback("logs", installedLogs), connectLogs);
   } catch (error) {
     for (const [signal, registration] of [
       ["logs", installedLogs],

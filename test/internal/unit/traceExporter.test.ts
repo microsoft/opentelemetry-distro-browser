@@ -118,6 +118,31 @@ describe("AzureMonitorSpanExporter", () => {
     },
   );
 
+  it.each(["fetch", "xhr"])("does not export a structured URL from %s spans", async (kind) => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    const exporter = new AzureMonitorSpanExporter({ connectionString: ingestion.connectionString });
+    const provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
+    });
+    try {
+      provider
+        .getTracer(`@opentelemetry/browser-instrumentation/${kind}`)
+        .startSpan("request", {
+          kind: SpanKind.CLIENT,
+          attributes: { "http.request.method": "GET" },
+        })
+        .setAttribute("url.full", { url: "https://example.test/items?token=private" })
+        .end();
+      await provider.forceFlush();
+      expect(ingestion.requests[0].envelopes).toHaveLength(1);
+      expect(ingestion.requests[0].envelopes[0].data.baseData).not.toHaveProperty("data");
+      expect(await requestBody(ingestion.fetch, 0)).not.toContain("token=private");
+    } finally {
+      await provider.shutdown();
+    }
+  });
+
   it("rejects a connection string with an invalid instrumentation key", () => {
     expect(
       () =>

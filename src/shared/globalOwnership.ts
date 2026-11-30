@@ -69,7 +69,7 @@ interface SharedRegistry {
   browserPatches?: BrowserPatchState;
   dependencyPatches?: WeakMap<object, Map<PropertyKey, DependencyPatch>>;
   pageVisitSlots?: Map<string, Set<number>>;
-  pending?: { signal: "trace" | "logs"; rollback: () => void }[];
+  pending?: { signal: "trace" | "logs"; rollback: () => void; commit?: () => void }[];
 }
 
 /** Application reservations in slot 0. Slot 1 remains available to older SDK copies. */
@@ -240,15 +240,21 @@ export function reportError(...args: Parameters<typeof diag.error>): void {
 }
 
 /** Pending registrations can be adopted by another instance before startup settles. */
-export function deferGlobalRollback(signal: "trace" | "logs", rollback: () => void): void {
-  (getSharedRegistry().pending ??= []).push({ signal, rollback });
+export function deferGlobalRollback(
+  signal: "trace" | "logs",
+  rollback: () => void,
+  commit?: () => void,
+): void {
+  (getSharedRegistry().pending ??= []).push({ signal, rollback, commit });
 }
 
 export function commitGlobals(traces: boolean, logs: boolean): void {
   const registry = getSharedRegistry();
-  registry.pending = registry.pending?.filter(
-    (entry) => !(entry.signal === "trace" ? traces : logs),
-  );
+  registry.pending = registry.pending?.filter((entry) => {
+    if (!(entry.signal === "trace" ? traces : logs)) return true;
+    entry.commit?.();
+    return false;
+  });
 }
 
 export function rollbackGlobals(): void {

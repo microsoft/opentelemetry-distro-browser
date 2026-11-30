@@ -84,7 +84,8 @@ export function spanToEnvelope(
   const spanContext = span.spanContext();
   const statusCode = getStatusCode(span.attributes[HTTP_STATUS_CODE]);
   const method = span.attributes[HTTP_METHOD];
-  const url = span.attributes[URL_FULL];
+  const urlAttribute = span.attributes[URL_FULL];
+  const url = typeof urlAttribute === "string" ? urlAttribute : undefined;
   const duration = millisecondsToTimeSpan(hrTimeToMilliseconds(span.duration));
   const customFields = mapAttributes(span.attributes, promotedSpanAttributes, true);
   const sampleRate = getSampleRate(span.attributes);
@@ -105,7 +106,7 @@ export function spanToEnvelope(
       duration,
       success: spanSucceeded(span, statusCode),
       responseCode: String(statusCode),
-      url: url === undefined ? undefined : serializeAttribute(url),
+      url,
       ...customFields,
     };
     return createEnvelope(
@@ -121,7 +122,7 @@ export function spanToEnvelope(
   let dependencyName = span.name;
   if (method && url) {
     try {
-      dependencyName = `${serializeAttribute(method)} ${new URL(serializeAttribute(url)).pathname}`;
+      dependencyName = `${serializeAttribute(method)} ${new URL(url).pathname}`;
     } catch {
       dependencyName = span.name;
     }
@@ -142,10 +143,7 @@ export function spanToEnvelope(
     success: spanSucceeded(span, statusCode),
     resultCode: String(statusCode).substring(0, MaxPropertyLengths.TEN_BIT),
     type: dependencyType.substring(0, MaxPropertyLengths.TEN_BIT),
-    data:
-      url === undefined
-        ? undefined
-        : truncateToLength(serializeAttribute(url), MaxPropertyLengths.THIRTEEN_BIT),
+    data: url === undefined ? undefined : truncateToLength(url, MaxPropertyLengths.THIRTEEN_BIT),
     target: target === undefined ? undefined : truncateToLength(target, MaxPropertyLengths.TEN_BIT),
     ...customFields,
   };

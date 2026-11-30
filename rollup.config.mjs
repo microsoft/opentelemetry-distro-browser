@@ -31,6 +31,31 @@ const cdnFeatures = {
 };
 const bundleForBrowser = () => [nodeResolve({ browser: true }), commonjs(), compile()];
 
+const commonJsApiBridge = {
+  name: "commonjs-api-bridge",
+  transform(code, id) {
+    if (!/[\\/]src[\\/]shared[\\/]buildFeatures\.ts$/.test(id)) return null;
+    const source = new MagicString(code);
+    const replace = (original, replacement) => {
+      const start = code.indexOf(original);
+      if (start === -1) this.error("CommonJS API bridge declaration was not found.");
+      source.overwrite(start, start + original.length, replacement);
+    };
+    replace("COMMONJS_API_BRIDGE_ENABLED = false", "COMMONJS_API_BRIDGE_ENABLED = true");
+    // Load Node's other API flavor only at startup. A nonliteral specifier keeps browser
+    // bundlers from creating an additional chunk for a Node-only branch.
+    replace(
+      "export const loadEsmApi = () => undefined;",
+      `export const loadEsmApi = () => {
+        if (typeof process === "undefined" || !process.versions?.node) return;
+        const api = "@opentelemetry/api";
+        return import(api);
+      };`,
+    );
+    return { code: source.toString(), map: source.generateMap({ hires: true }) };
+  },
+};
+
 /**
  * Instrumentation members that the distro reads or replaces by name on
  * instrumentations that may come from another bundle or the application, so they keep their names.
@@ -140,7 +165,7 @@ export default [
   {
     input: "src/index.ts",
     external: externalOpenTelemetry,
-    plugins: [compile()],
+    plugins: [commonJsApiBridge, compile()],
     output: {
       file: "dist/commonjs/index.cjs",
       format: "cjs",

@@ -271,19 +271,20 @@ describe("Azure Monitor span envelope mapping", () => {
   });
 
   describe.each([SpanKind.CLIENT, SpanKind.SERVER, SpanKind.CONSUMER])(
-    "URL attribute serialization (kind=%i)",
+    "URL attribute mapping (kind=%i)",
     (kind) => {
       it.each([
         [undefined, undefined],
         ["", ""],
-        [null, "null"],
-        [0, "0"],
-        [false, "false"],
-        [42, "42"],
-        [true, "true"],
-        [{ path: "/items" }, '{"path":"/items"}'],
-        [["https://example.test/items"], '["https://example.test/items"]'],
-      ])("serializes %j without default object stringification", (value, expected) => {
+        ["https://example.test/items", "https://example.test/items"],
+        [null, undefined],
+        [0, undefined],
+        [false, undefined],
+        [42, undefined],
+        [true, undefined],
+        [{ url: "https://example.test/items?token=private" }, undefined],
+        [["https://example.test/items?token=private"], undefined],
+      ])("exports only strings for %j", (value, expected) => {
         const attributes = Object.freeze({ "url.full": value });
         const envelope = spanToEnvelope(makeSpan({ kind, attributes }), instrumentationKey);
 
@@ -292,36 +293,24 @@ describe("Azure Monitor span envelope mapping", () => {
         } else {
           expect(envelope.data.baseData).toMatchObject({ url: expected });
         }
+        expect(JSON.stringify(envelope)).not.toContain("token=private");
         expect(attributes["url.full"]).toBe(value);
       });
 
-      it("contains serialization failures without invoking object string conversion", () => {
-        const circular: Record<string, unknown> = {};
-        circular.self = circular;
-        const toString = vi.fn(() => {
-          throw new Error("string conversion must not run");
-        });
-        const toJSON = vi.fn(() => {
-          throw new Error("serialization failed");
-        });
-        const withoutPrototype = Object.create(null) as Record<string, unknown>;
-        withoutPrototype.toString = toString;
-        for (const [value, expected] of [
-          [circular, ""],
-          [{ toJSON }, ""],
-          [withoutPrototype, "{}"],
-        ] as const) {
-          const envelope = spanToEnvelope(
-            makeSpan({ kind, attributes: { "url.full": value } }),
-            instrumentationKey,
-          );
+      it("does not serialize a structured URL while constructing the dependency name", () => {
+        const toJSON = vi.fn(() => "https://example.test/items?token=private");
+        const envelope = spanToEnvelope(
+          makeSpan({
+            kind,
+            name: "original name",
+            attributes: { "url.full": { toJSON }, "http.request.method": "GET" },
+          }),
+          instrumentationKey,
+        );
 
-          expect(envelope.data.baseData).toMatchObject(
-            kind === SpanKind.CLIENT ? { data: expected } : { url: expected },
-          );
-        }
-        expect(toJSON).toHaveBeenCalledOnce();
-        expect(toString).not.toHaveBeenCalled();
+        expect(envelope.data.baseData.name).toBe("original name");
+        expect(JSON.stringify(envelope)).not.toContain("token=private");
+        expect(toJSON).not.toHaveBeenCalled();
       });
     },
   );
