@@ -181,6 +181,7 @@ test("the package exposes ESM and CommonJS entry points", () => {
     ".": {
       import: {
         types: "./dist/esm/index.d.ts",
+        node: "./dist/esm/index.node.js",
         default: "./dist/esm/index.js",
       },
       require: {
@@ -369,6 +370,8 @@ test("the build produces ESM, CommonJS, UMD, and IIFE artifacts", async () => {
     "index.js.map",
     "index.min.js",
     "index.min.js.map",
+    "index.node.js",
+    "index.node.js.map",
     "instrumentations.d.ts",
     "instrumentations.js",
     "instrumentations.js.map",
@@ -519,7 +522,11 @@ function disableApi(api) {
   api.diag.disable();
 }
 
-async function exerciseNpmPackage(distro, applicationApi = mainApi, commonJsApi) {
+async function exerciseNpmPackage(distro, applicationApi = mainApi) {
+  const commonJsApi = require("@opentelemetry/api");
+  // Both entry points can attach the other API flavor's early proxies during startup.
+  disableApi(mainApi);
+  disableApi(commonJsApi);
   const spans = new InMemorySpanExporter();
   const records = new InMemoryLogRecordExporter();
   const tracer = applicationApi.trace.getTracer("package-consumer");
@@ -541,7 +548,7 @@ async function exerciseNpmPackage(distro, applicationApi = mainApi, commonJsApi)
       await telemetry.shutdown();
     } finally {
       disableApi(mainApi);
-      if (commonJsApi) disableApi(commonJsApi);
+      disableApi(commonJsApi);
     }
   }
 }
@@ -768,7 +775,7 @@ test("ESM and CommonJS clear dependency URLs that cannot be redacted without a b
     } finally {
       await telemetry.shutdown();
       disableApi(api);
-      if (api !== mainApi) disableApi(mainApi);
+      disableApi(api === mainApi ? require("@opentelemetry/api") : mainApi);
     }
   }
 });
@@ -893,67 +900,75 @@ test("the CommonJS initializer configures both traces and logs", async () => {
   const distro = require(pkg.name);
   assert.equal(distro.OPENTELEMETRY_BROWSER_VERSION, pkg.version);
   const api = require("@opentelemetry/api");
-  await exerciseNpmPackage(distro, api, api);
+  await exerciseNpmPackage(distro, api);
 });
 
 test("the CommonJS initializer activates ESM API handles acquired before startup", async () => {
-  await exerciseNpmPackage(require(pkg.name), mainApi, require("@opentelemetry/api"));
+  await exerciseNpmPackage(require(pkg.name));
 });
 
-test("failed CommonJS startup leaves early ESM handles available for ESM startup", async () => {
-  const cjs = require(pkg.name);
-  const api = require("@opentelemetry/api");
-  const failure = new Error("instrumentation startup failed");
-  const spans = new InMemorySpanExporter();
-  const records = new InMemoryLogRecordExporter();
-  const options = {
-    spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
-    logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })],
-  };
-  const tracer = trace.getTracer("early-esm");
-  const logger = logs.getLogger("early-esm");
-  let telemetry;
-  try {
-    await assert.rejects(
-      cjs.useMicrosoftOpenTelemetry({
-        ...options,
-        instrumentations: [
-          {
-            setTracerProvider() {},
-            getConfig: () => ({ enabled: false }),
-            enable() {
-              throw failure;
-            },
-            disable() {},
-          },
-        ],
-      }),
-      failure,
-    );
-    // A provisional delegate would cache a no-op on these early handles before retry.
-    tracer.startSpan("before retry").end();
-    logger.emit({ eventName: "before retry" });
-    const esm = await import(pkg.name);
-    const retrySpans = new InMemorySpanExporter();
-    const retryRecords = new InMemoryLogRecordExporter();
-    telemetry = await esm.useMicrosoftOpenTelemetry({
-      spanProcessors: [new SimpleSpanProcessor({ exporter: retrySpans })],
-      logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: retryRecords })],
-    });
-    tracer.startSpan("retried").end();
-    logger.emit({ eventName: "retried" });
-    await telemetry.forceFlush();
-    assert.equal(retrySpans.getFinishedSpans()[0]?.name, "retried");
-    assert.equal(retryRecords.getFinishedLogRecords()[0]?.eventName, "retried");
-  } finally {
-    try {
-      await telemetry?.shutdown();
-    } finally {
-      disableApi(mainApi);
-      disableApi(api);
-    }
-  }
+test("the ESM initializer activates CommonJS API handles acquired before startup", async () => {
+  await exerciseNpmPackage(await import(pkg.name), require("@opentelemetry/api"));
 });
+
+for (const format of ["CommonJS", "ESM"]) {
+  test(`failed ${format} startup leaves the other format's early handles available for retry`, async () => {
+    const cjs = require(pkg.name);
+    const esm = await import(pkg.name);
+    const api = require("@opentelemetry/api");
+    const [initial, retry, applicationApi] =
+      format === "CommonJS" ? [cjs, esm, mainApi] : [esm, cjs, api];
+    const failure = new Error("instrumentation startup failed");
+    const spans = new InMemorySpanExporter();
+    const records = new InMemoryLogRecordExporter();
+    const options = {
+      spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
+      logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })],
+    };
+    const tracer = applicationApi.trace.getTracer("early");
+    const logger = applicationApi.logs.getLogger("early");
+    let telemetry;
+    try {
+      await assert.rejects(
+        initial.useMicrosoftOpenTelemetry({
+          ...options,
+          instrumentations: [
+            {
+              setTracerProvider() {},
+              getConfig: () => ({ enabled: false }),
+              enable() {
+                throw failure;
+              },
+              disable() {},
+            },
+          ],
+        }),
+        failure,
+      );
+      // A provisional delegate would cache a no-op on these early handles before retry.
+      tracer.startSpan("before retry").end();
+      logger.emit({ eventName: "before retry" });
+      const retrySpans = new InMemorySpanExporter();
+      const retryRecords = new InMemoryLogRecordExporter();
+      telemetry = await retry.useMicrosoftOpenTelemetry({
+        spanProcessors: [new SimpleSpanProcessor({ exporter: retrySpans })],
+        logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: retryRecords })],
+      });
+      tracer.startSpan("retried").end();
+      logger.emit({ eventName: "retried" });
+      await telemetry.forceFlush();
+      assert.equal(retrySpans.getFinishedSpans()[0]?.name, "retried");
+      assert.equal(retryRecords.getFinishedLogRecords()[0]?.eventName, "retried");
+    } finally {
+      try {
+        await telemetry?.shutdown();
+      } finally {
+        disableApi(mainApi);
+        disableApi(api);
+      }
+    }
+  });
+}
 
 test("the CommonJS instrumentations subpath constructs selected instrumentations", async () => {
   const { getInstrumentations } = require(`${pkg.name}/instrumentations`);

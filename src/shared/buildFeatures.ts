@@ -9,8 +9,9 @@ export const CUSTOMER_SDK_STATS_ENABLED = true;
 /** Replaced with false when building the self-contained CDN bundles. */
 export const CLICK_ANALYTICS_ENABLED = true;
 
-/** Only the CommonJS npm initializer needs to connect early ESM API handles. */
-export const COMMONJS_API_BRIDGE_ENABLED = false;
+/** Enables mixed-format startup in the Node npm initializers. */
+export const NODE_API_BRIDGE_ENABLED = false;
 
-/** Replaced with a Node-only loader in the CommonJS npm initializer. */
-export const loadEsmApi = (): Promise<typeof OpenTelemetryApi> | undefined => undefined;
+/** Replaced with a loader for the other API format in the npm root builds. */
+type AlternateApi = typeof OpenTelemetryApi;
+export const loadAlternateApi = (): AlternateApi | Promise<AlternateApi> | undefined => undefined;

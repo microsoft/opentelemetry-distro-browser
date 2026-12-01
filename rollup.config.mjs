@@ -31,30 +31,35 @@ const cdnFeatures = {
 };
 const bundleForBrowser = () => [nodeResolve({ browser: true }), commonjs(), compile()];
 
-const commonJsApiBridge = {
-  name: "commonjs-api-bridge",
+const nodeApiBridge = (loader) => ({
+  name: "node-api-bridge",
   transform(code, id) {
     if (!/[\\/]src[\\/]shared[\\/]buildFeatures\.ts$/.test(id)) return null;
     const source = new MagicString(code);
     const replace = (original, replacement) => {
       const start = code.indexOf(original);
-      if (start === -1) this.error("CommonJS API bridge declaration was not found.");
+      if (start === -1) this.error("Node API bridge declaration was not found.");
       source.overwrite(start, start + original.length, replacement);
     };
-    replace("COMMONJS_API_BRIDGE_ENABLED = false", "COMMONJS_API_BRIDGE_ENABLED = true");
-    // Load Node's other API flavor only at startup. A nonliteral specifier keeps browser
-    // bundlers from creating an additional chunk for a Node-only branch.
+    replace("NODE_API_BRIDGE_ENABLED = false", "NODE_API_BRIDGE_ENABLED = true");
     replace(
-      "export const loadEsmApi = () => undefined;",
-      `export const loadEsmApi = () => {
+      "export const loadAlternateApi = () => undefined;",
+      `export const loadAlternateApi = () => {
         if (typeof process === "undefined" || !process.versions?.node) return;
-        const api = "@opentelemetry/api";
-        return import(api);
+        ${loader}
       };`,
     );
     return { code: source.toString(), map: source.generateMap({ hires: true }) };
   },
-};
+});
+
+const esmApiBridge = nodeApiBridge(
+  'return process.getBuiltinModule("module").createRequire(import.meta.url)("@opentelemetry/api");',
+);
+const commonJsApiBridge = nodeApiBridge(
+  // A nonliteral specifier avoids a browser split point for this Node-only import.
+  'const api = "@opentelemetry/api"; return import(api);',
+);
 
 /**
  * Instrumentation members that the distro reads or replaces by name on
@@ -146,6 +151,15 @@ export default [
     output: {
       ...esmOutput,
       file: "dist/esm/index.js",
+    },
+  },
+  {
+    input: "src/index.ts",
+    external: externalOpenTelemetry,
+    plugins: [esmApiBridge, compile()],
+    output: {
+      ...esmOutput,
+      file: "dist/esm/index.node.js",
     },
   },
   {

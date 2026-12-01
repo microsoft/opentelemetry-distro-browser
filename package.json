@@ -11,6 +11,7 @@
     ".": {
       "import": {
         "types": "./dist/esm/index.d.ts",
+        "node": "./dist/esm/index.node.js",
         "default": "./dist/esm/index.js"
       },
       "require": {

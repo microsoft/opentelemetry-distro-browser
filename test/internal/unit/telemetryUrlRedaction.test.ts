@@ -326,6 +326,40 @@ describe("instance telemetry URL redaction", () => {
     expect(exported[0].attributes["http.url"]).toBe(value);
   });
 
+  it.each(["fetch", "xhr"])("removes structured %s URLs before export", async (name) => {
+    const exporter = new InMemorySpanExporter();
+    const pipeline = await start(
+      {
+        spanProcessors: [
+          new SimpleSpanProcessor({ exporter }),
+          {
+            onStart() {},
+            onEnding(span) {
+              span.setAttribute("url.full", { url: sensitiveUrl });
+              span.setAttribute("http.url", [sensitiveUrl]);
+            },
+            onEnd() {},
+            async forceFlush() {},
+            async shutdown() {},
+          },
+        ],
+      },
+      `@opentelemetry/browser-instrumentation/${name}`,
+    );
+    pipeline.tracer
+      .startSpan("request", {
+        kind: SpanKind.CLIENT,
+        attributes: { "http.request.method": "GET" },
+      })
+      .end();
+    await pipeline.handle.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0].attributes).not.toHaveProperty(["url.full"]);
+    expect(spans[0].attributes).not.toHaveProperty(["http.url"]);
+    expect(JSON.stringify(spans[0].attributes)).not.toContain("token=private");
+  });
+
   it("does not redact or call application hooks for spans ending after shutdown", async () => {
     const onEnding = vi.fn();
     const onEnd = vi.fn();

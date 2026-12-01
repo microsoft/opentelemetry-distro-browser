@@ -10,7 +10,6 @@ import type { SharedDiagnostics } from "../diagnostics.js";
 
 const distroKey = /* @__PURE__ */ Symbol.for("@microsoft/opentelemetry-browser");
 const apiKey = /* @__PURE__ */ Symbol.for("opentelemetry.js.api.1");
-const logsKey = /* @__PURE__ */ Symbol.for("io.opentelemetry.js.api.logs");
 const ingestionUrlsKey = /* @__PURE__ */ Symbol.for(
   "@microsoft/opentelemetry-browser/sdk-ingestion-urls/1",
 );
@@ -218,11 +217,9 @@ export function getSharedRegistry(): SharedRegistry {
 export function getRegisteredGlobal(name: "trace" | "context" | "propagation" | "logs"): unknown {
   const registry = realm[apiKey];
   if (typeof registry === "object" && registry !== null) {
-    const value: unknown = Reflect.get(registry, name);
-    if (value !== undefined || name !== "logs") return value;
+    return Reflect.get(registry, name) as unknown;
   }
-  // Backward compatibility with older logs packages that used a separate global symbol.
-  return name === "logs" ? realm[logsKey] : undefined;
+  return undefined;
 }
 
 export function conflict(code: string, detail: string): never {

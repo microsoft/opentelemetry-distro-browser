@@ -13,7 +13,7 @@ import {
   type TracerProvider,
 } from "@opentelemetry/api";
 import type * as OpenTelemetryApi from "@opentelemetry/api";
-import { COMMONJS_API_BRIDGE_ENABLED } from "../shared/buildFeatures.js";
+import { NODE_API_BRIDGE_ENABLED } from "../shared/buildFeatures.js";
 import {
   deferGlobalRollback,
   getRegisteredGlobal,
@@ -85,7 +85,7 @@ function selectProvider<K extends keyof InstancePipelines>(
  */
 export function addInstance(
   instance: InstancePipelines,
-  esmApi?: Pick<typeof OpenTelemetryApi, "trace" | "logs" | "ProxyTracerProvider">,
+  alternateApi?: Pick<typeof OpenTelemetryApi, "trace" | "logs" | "ProxyTracerProvider">,
 ): () => void {
   const state = getRouter();
   let installedTrace: unknown;
@@ -107,9 +107,9 @@ export function addInstance(
       // The API installs its local proxy before calling diagnostic callbacks.
       if (!traceRegistration) {
         installedTrace = trace.getTracerProvider();
-        if (COMMONJS_API_BRIDGE_ENABLED && esmApi && esmApi.trace !== trace) {
-          const proxy = esmApi.trace.getTracerProvider();
-          if (proxy instanceof esmApi.ProxyTracerProvider) {
+        if (NODE_API_BRIDGE_ENABLED && alternateApi && alternateApi.trace !== trace) {
+          const proxy = alternateApi.trace.getTracerProvider();
+          if (proxy instanceof alternateApi.ProxyTracerProvider) {
             connectTrace = () => {
               if (getRegisteredGlobal("trace") === installedTrace) {
                 proxy.setDelegate(state.tracerRouter);
@@ -132,9 +132,9 @@ export function addInstance(
     ) {
       if (!logsRegistration) {
         installedLogs = state.loggerRouter;
-        if (COMMONJS_API_BRIDGE_ENABLED && esmApi && esmApi.logs !== logs) {
+        if (NODE_API_BRIDGE_ENABLED && alternateApi && alternateApi.logs !== logs) {
           // API 1.10 has no public setter for a second copy's local logger proxy.
-          const proxy = esmApi.logs.getLoggerProvider() as LoggerProvider & {
+          const proxy = alternateApi.logs.getLoggerProvider() as LoggerProvider & {
             _setDelegate?(provider: LoggerProvider): void;
           };
           connectLogs = () => {

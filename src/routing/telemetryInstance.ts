@@ -23,7 +23,7 @@ import {
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
 import { redactUrl } from "../shared/urlRedaction.js";
-import { COMMONJS_API_BRIDGE_ENABLED, loadEsmApi } from "../shared/buildFeatures.js";
+import { NODE_API_BRIDGE_ENABLED, loadAlternateApi } from "../shared/buildFeatures.js";
 import { acquireDiagnostics } from "../diagnostics.js";
 import { addInstance, noopLoggerProvider, noopTracerProvider } from "./instanceRouter.js";
 import {
@@ -109,10 +109,10 @@ export async function startTelemetryInstance(
   };
   try {
     diagnostics = options.diagnostics ?? (await acquireDiagnostics());
-    const esmApi =
-      COMMONJS_API_BRIDGE_ENABLED &&
+    const alternateApi =
+      NODE_API_BRIDGE_ENABLED &&
       (options.spanProcessors.length || options.logRecordProcessors.length)
-        ? await loadEsmApi()
+        ? await loadAlternateApi()
         : undefined;
     const resource = defaultResource().merge(resourceFromAttributes(options.resourceAttributes));
     if (options.spanProcessors.length) {
@@ -147,7 +147,11 @@ export async function startTelemetryInstance(
             }
             for (const name of ["url.full", "http.url"]) {
               const url = span.attributes[name];
-              if (typeof url !== "string" || !url.trim()) continue;
+              if (typeof url !== "string") {
+                delete span.attributes[name];
+                continue;
+              }
+              if (!url.trim()) continue;
               try {
                 span.setAttribute(name, redactUrl(url, parameters));
               } catch {
@@ -217,7 +221,7 @@ export async function startTelemetryInstance(
       );
     }
     removeCorrelation = options.correlation && addPageCorrelation(options.correlation);
-    removeInstance = addInstance({ tracerProvider, loggerProvider }, esmApi);
+    removeInstance = addInstance({ tracerProvider, loggerProvider }, alternateApi);
   } catch (error) {
     stopped = true;
     removeCorrelation?.();

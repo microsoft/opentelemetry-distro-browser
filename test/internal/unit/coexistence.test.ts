@@ -92,6 +92,33 @@ it("does not initialize the shared registry for exporter-only operation-name rea
   expect(realm[distroKey]).toBeUndefined();
 });
 
+it("registers stable logs without disturbing an installed legacy logs provider", async () => {
+  const legacyKey = Symbol.for("io.opentelemetry.js.api.logs");
+  const previous = realm[legacyKey];
+  const legacyProvider = { getLogger: vi.fn() };
+  const legacyRegistration = vi.fn(() => legacyProvider);
+  realm[legacyKey] = legacyRegistration;
+  try {
+    const pipeline = createInMemoryPipeline();
+    const handle = await useMicrosoftOpenTelemetry(pipeline.options);
+    try {
+      logs.getLogger("stable").emit({ eventName: "stable log" });
+      await handle.forceFlush();
+      expect(pipeline.logExporter.getFinishedLogRecords().map((log) => log.eventName)).toEqual([
+        "stable log",
+      ]);
+    } finally {
+      await handle.shutdown();
+    }
+    expect(realm[legacyKey]).toBe(legacyRegistration);
+    expect(legacyRegistration).not.toHaveBeenCalled();
+    expect(legacyProvider.getLogger).not.toHaveBeenCalled();
+  } finally {
+    if (previous === undefined) delete realm[legacyKey];
+    else realm[legacyKey] = previous;
+  }
+});
+
 it("reuses a version 2 operation-name registry across package copies", () => {
   const legacyRecord = {};
   const currentRecord = {};
