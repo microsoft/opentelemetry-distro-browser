@@ -476,15 +476,24 @@ describe("PageViewInstrumentation", () => {
 
     it("distinguishes replaceState from pushState", async () => {
       const { instrumentation, provider } = createInstrumentation();
+      const waitForRecords = (count: number) =>
+        vi.waitFor(() => expect(provider.records).toHaveLength(count), {
+          timeout: BROWSER_ASYNC_TIMEOUT_MS,
+        });
 
       instrumentation.enable();
-      await settle();
+      await waitForRecords(1);
       provider.records.length = 0;
 
       history.replaceState(null, "", "/replaced");
-      await settle();
+      await waitForRecords(1);
+      history.pushState(null, "", "/pushed");
+      await waitForRecords(2);
 
-      expect(attributesOf(provider.records[0] as LogRecord)[ATTR_PAGE_VIEW_TYPE]).toBe("replace");
+      expect(provider.records.map((record) => attributesOf(record)[ATTR_PAGE_VIEW_TYPE])).toEqual([
+        "replace",
+        "push",
+      ]);
     });
 
     it("ignores a history call that does not change the URL", async () => {
