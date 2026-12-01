@@ -110,12 +110,12 @@ in each Node job's check summary and uploads all three files as build artifacts.
 
 Every executable published entry point has absolute minified, gzip and Brotli budgets:
 
-| Entry point          | Minified |    Gzip | Brotli |
-| -------------------- | -------: | ------: | -----: |
-| `.`                  |   177 kB |   56 kB |  49 kB |
-| `./instrumentations` | 84.25 kB | 31.5 kB |  28 kB |
-| `./debug`            |    16 kB |    6 kB |   5 kB |
-| `./snippet`          |     9 kB |    4 kB | 3.5 kB |
+| Entry point          | Minified |    Gzip |  Brotli |
+| -------------------- | -------: | ------: | ------: |
+| `.`                  |   180 kB | 56.5 kB | 49.5 kB |
+| `./instrumentations` | 84.25 kB | 31.5 kB |   28 kB |
+| `./debug`            |    16 kB |    6 kB |    5 kB |
+| `./snippet`          |     9 kB |    4 kB |  3.5 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
@@ -127,10 +127,10 @@ comparison remains informational and does not replace the absolute gate.
 emits them, so it must run after a production build. Their budgets block in every release channel,
 including alpha:
 
-| Artifact                                                   | Minified |    Gzip | Brotli |
-| ---------------------------------------------------------- | -------: | ------: | -----: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  |   208 kB | 66.5 kB |  58 kB |
-| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB |   20 kB |  18 kB |
+| Artifact                                                   | Minified |  Gzip |   Brotli |
+| ---------------------------------------------------------- | -------: | ----: | -------: |
+| `opentelemetry-browser.{iife,umd}.min.js`                  |   212 kB | 68 kB | 59.25 kB |
+| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB | 20 kB |    18 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
 and conservative timing-overlap tracking. The self-contained SDK bundles include the instrumentation
@@ -143,7 +143,8 @@ These allowances also cover unresolved-owner tracking across cookie-access chang
 unvalidated renewals, and retryable conditional cleanup that preserves newer writes after re-entry.
 Corrective writes and their later retries now coordinate nested operations per cookie name, with
 bounded follow-up recovery. The root and SDK ceilings include this recovery state and guards that
-reject stale cookie reads without invalidating reads when unrelated cookies change. The snippet
+reject stale cookie reads without invalidating reads when unrelated cookies change. The root and
+SDK browser budgets also account for the OpenTelemetry SDK 3 migration. The snippet
 allowance covers the current loader generator, including startup buffering and diagnostic
 console-level validation. These ceilings reflect measured production minified, gzip, and Brotli
 output, with a small allowance for build variation; the blocking size gates remain enabled.
