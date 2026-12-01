@@ -46,6 +46,37 @@ interface InstrumentationBundle {
   getInstrumentations(options?: InstrumentationOptions): Promise<BrowserInstrumentation[]>;
 }
 
+it("keeps early CommonJS handles working when the browser bundle shares the ESM API", async () => {
+  const url = new URL("/mixed-api.js", inject("cdnPageOrigin")).href;
+  const frame = document.createElement("iframe");
+  const onMessage = vi.fn<(event: MessageEvent<unknown>) => void>();
+  window.addEventListener("message", onMessage);
+  try {
+    const origin = JSON.stringify(location.origin);
+    frame.srcdoc = `<script type="module">
+      try {
+        const { collect } = await import(${JSON.stringify(url)});
+        parent.postMessage(await collect(), ${origin});
+      } catch (error) {
+        parent.postMessage({ error: String(error) }, ${origin});
+      }
+    </script>`;
+    document.body.append(frame);
+    const message = await vi.waitFor(
+      () => {
+        const call = onMessage.mock.calls.find(([event]) => event.source === frame.contentWindow);
+        expect(call).toBeDefined();
+        return call?.[0];
+      },
+      { timeout: 5_000 },
+    );
+    expect(message?.data).toEqual({ spans: ["early browser span"], logs: ["early browser log"] });
+  } finally {
+    frame.remove();
+    window.removeEventListener("message", onMessage);
+  }
+});
+
 it.each(["source", "minified IIFE"])(
   "downloads trusted HTTP configuration through %s without self-collection",
   async (kind) => {

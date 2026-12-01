@@ -27,6 +27,39 @@ and point to the same files selected by the explicit `require` and `import` cond
 OpenTelemetry packages, so they target bundlers and Node.js versions with `require(esm)` support;
 CommonJS test runners such as Jest must transform those dependencies.
 
+## Mixing ESM and CommonJS in browser bundles
+
+OpenTelemetry API 1.10 ships separate ESM and CommonJS builds. If a browser bundle includes both,
+tracers and loggers acquired from one build before the SDK starts through the other can remain
+no-ops. Browser builds of this distro do not load a second copy of the API to connect those handles.
+
+If the app or one of its dependencies uses CommonJS, configure the browser bundler to resolve
+both `require("@opentelemetry/api")` and `import` from `@opentelemetry/api` to the same ESM module.
+Deduplicating package versions alone does not merge the two entry points. For Rollup, put this
+plugin before `@rollup/plugin-node-resolve` and use `@rollup/plugin-commonjs` to transform the
+CommonJS callers:
+
+```js
+const shareOpenTelemetryApi = {
+  name: "share-opentelemetry-api",
+  resolveId(source, importer, options) {
+    const nodeResolveOptions = options.custom?.["node-resolve"];
+    if (source === "@opentelemetry/api" && nodeResolveOptions?.isRequire) {
+      return this.resolve(source, importer, {
+        ...options,
+        skipSelf: true,
+        custom: {
+          ...options.custom,
+          "node-resolve": { ...nodeResolveOptions, isRequire: false },
+        },
+      });
+    }
+  },
+};
+```
+
+## Browser and debug bundles
+
 The development-only `./debug` entry exports `createTelemetryDebugger`. It is not included in the
 root, instrumentation, or CDN bundles. Compose it with standard processor and exporter contracts
 to inspect emitted records and export results in the page, with optional bounded User Timing
