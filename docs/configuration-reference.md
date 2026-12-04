@@ -642,6 +642,17 @@ context restores a valid authenticated cookie on initialization. User identity i
 cookies, not Web Storage. Session backups can also persist the anonymous ID in localStorage as
 `anonymousId` solely to validate session ownership.
 
+**Telemetry identity is not authentication.** `ai_authUser` stores the user ID and optional account ID
+your app supplies. This API does not extract passwords, tokens or application login cookies.
+The SDK uses these IDs to label spans and logs exported to your configured telemetry destinations,
+not to sign users in or grant access. The cookie's presence alone does not prove credential leakage.
+
+Your app is responsible for the IDs it supplies and any required consent and privacy notices.
+Use approved opaque IDs, not passwords, tokens, email addresses or other sensitive data.
+The cookie is readable by page scripts; URI encoding is not encryption, and identity values are not
+automatically redacted. Never use this cookie as proof of authentication. See the
+[privacy guidance](../PRIVACY.md) for application responsibilities and Microsoft's privacy statement.
+
 Authenticated cookies use `encodeURI(userId + optional '|' + accountId)` and are read with
 `decodeURI()` before splitting. With `storage.namePrefix` omitted, valid default Application Insights
 cookies retain identity and session continuity when switching SDKs within the same domain/path.
