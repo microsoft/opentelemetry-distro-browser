@@ -6,6 +6,9 @@ import { readFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import commonjs from "@rollup/plugin-commonjs";
+import { nodeResolve } from "@rollup/plugin-node-resolve";
+import { rollup } from "rollup";
 import type { TestProject } from "vitest/node";
 import { SDK_STATS_ENDPOINT } from "../fixtures/sdkStats.js";
 
@@ -45,9 +48,19 @@ export default async function setup(project: TestProject): Promise<() => Promise
   });
   const cdnOrigin = await listen(cdnServer);
 
+  let mixedApiBundle: Promise<string> | undefined;
   const pageServer = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (request.method === "GET" && url.pathname === "/mixed-api.js") {
+        const code = await (mixedApiBundle ??= bundleMixedApi());
+        response.writeHead(200, {
+          "access-control-allow-origin": "*",
+          "content-type": "text/javascript; charset=utf-8",
+        });
+        response.end(code);
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/server-trace.html") {
         await writeServerTracePage(response, cdnOrigin, url.searchParams);
         return;
@@ -71,6 +84,38 @@ export default async function setup(project: TestProject): Promise<() => Promise
   return async () => {
     await Promise.all([close(cdnServer), close(pageServer)]);
   };
+}
+
+async function bundleMixedApi(): Promise<string> {
+  const bundle = await rollup({
+    input: resolve(root, "test/integration/fixtures/mixedApi.mjs"),
+    plugins: [
+      {
+        name: "share-opentelemetry-api",
+        resolveId(source, importer, options) {
+          const nodeResolveOptions = options.custom?.["node-resolve"];
+          if (source === "@opentelemetry/api" && nodeResolveOptions?.isRequire) {
+            return this.resolve(source, importer, {
+              ...options,
+              skipSelf: true,
+              custom: {
+                ...options.custom,
+                "node-resolve": { ...nodeResolveOptions, isRequire: false },
+              },
+            });
+          }
+        },
+      },
+      nodeResolve({ browser: true }),
+      commonjs(),
+    ],
+  });
+  try {
+    const { output } = await bundle.generate({ format: "es", inlineDynamicImports: true });
+    return output[0].code;
+  } finally {
+    await bundle.close();
+  }
 }
 
 async function writeServerTracePage(
@@ -279,25 +324,18 @@ async function writeSnippetPage(
   const { version } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8")) as {
     version: string;
   };
-  const integrityJson = JSON.parse(
-    await readFile(
-      resolve(cdnDirectory, `opentelemetry-browser.${version}.integrity.json`),
-      "utf8",
-    ),
-  ) as { ext: Record<string, { file: string; hashes: { sha384: string } }> };
-  const bundle = integrityJson.ext["@min.js"];
   // Exercise the built package artifact, not the TypeScript source.
   const { getSdkLoaderScript } = (await import(
     pathToFileURL(resolve(root, "dist/esm/snippet.js")).href
   )) as typeof import("../../src/snippet.js");
 
   const loader = getSdkLoaderScript({
-    src: `${cdnOrigin}/${scenario === "missing" || scenario === "reported" ? `missing-${bundle.file}` : bundle.file}`,
+    ...(scenario === "missing" || scenario === "reported"
+      ? { src: `${cdnOrigin}/missing-opentelemetry-browser.${version}.min.js` }
+      : {}),
     connectionString:
       "InstrumentationKey=00000000-0000-0000-0000-000000000000;" +
       `IngestionEndpoint=${ingestionEndpoint}`,
-    integrity:
-      scenario === "tampered" ? `sha384-${"A".repeat(64)}` : `sha384-${bundle.hashes.sha384}`,
     ...(scenario === "reported" && { loadDelay: 10, reportLoadFailure: true }),
     ...(scenario === "configured" && {
       instrumentationOptions: { errors: { enabled: true } },
@@ -378,7 +416,7 @@ for (let i = 0; i < 19; i++) {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": [
       "default-src 'none'",
-      `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin}`,
+      `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin} https://js.monitor.azure.com`,
       `connect-src ${new URL(ingestionEndpoint).origin} ${new URL(SDK_STATS_ENDPOINT).origin}`,
     ].join("; "),
   });

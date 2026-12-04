@@ -807,31 +807,37 @@ BFCache away time.
 
 Import `getInstrumentations` from `@microsoft/opentelemetry-browser/instrumentations`, await it, and
 pass the returned array as `instrumentations`. Calling the helper is opt-in: without it, fetch and
-XHR are not installed automatically. Its options use the upstream configuration types from
-`@opentelemetry/browser-instrumentation` **0.8.1**, except for distribution-owned `clickAnalytics`;
-do not confuse them with the initialization object or loader configuration.
+XHR are not installed automatically. `InstrumentationOptions` and the individual preset option
+types (for example, `FetchInstrumentationOptions`) are exported by the same entry point. The
+distribution owns these types and forwards their settings to its pinned browser instrumentations.
+New experimental upstream settings are not automatically part of the preset contract. These
+options are separate from SDK initialization options and the JSON-only loader configuration.
 
 | Helper key         | Constructed by default | Settings beyond `enabled`                                                                                                       |
 | ------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `fetch`            | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `requestHook`, `applyCustomAttributesOnSpan` |
-| `xhr`              | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `applyCustomAttributesOnSpan`                |
+| `xhr`              | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `requestHook`, `applyCustomAttributesOnSpan` |
 | `console`          | No                     | `logMethods`, `messageSerializer`                                                                                               |
 | `errors`           | No                     | `applyCustomAttributes`                                                                                                         |
 | `navigation`       | No                     | `useNavigationApiIfAvailable`, `sanitizeUrl`, `applyCustomLogRecordData`                                                        |
 | `navigationTiming` | No                     | None                                                                                                                            |
 | `resourceTiming`   | No                     | `initiatorTypes`, `ignoreUrls`, `batchSize`, `maxQueueSize`, `forceProcessingAfter`, `maxProcessingTime`                        |
 | `userAction`       | No                     | `autoCapturedActions`, `applyCustomLogRecordData`                                                                               |
-| `webVitals`        | No                     | `includeRawAttribution`, `applyCustomLogRecordData`                                                                             |
+| `webVitals`        | No                     | `includeRawAttribution`, `applyCustomLogRecordData`, `reportAllChanges`, `reportSoftNavs`, `sanitizeUrl`                        |
 | `clickAnalytics`   | No                     | npm-only: `autoCapture`, `callback`, `pageTags`, `coreData`, `dataTags`; [all options](#click-analytics)                        |
 
 - `enabled` is a boolean. Fetch/XHR are constructed unless `false`; other modules require `true`.
   All returned instances are initially inert; registration enables them after provider binding.
+  The helper's `enabled` flag selects construction; native upstream constructors do not enable
+  collection. Native configuration and providers are fixed at first enable. Do not pre-enable
+  a native object before passing it to the distribution or reuse it after a handle removes it.
 - URL filters and cross-origin propagation lists accept arrays of strings or `RegExp` objects.
   `sanitizeUrl` maps a URL string to a string. Request-size measurement is off unless enabled.
   Same-origin trace propagation is supported; cross-origin propagation requires an allowed URL
   and server CORS permission for the propagation headers. Fetch/XHR require a trace pipeline.
 - Fetch's `requestHook(span, request)` runs before sending; its attribute hook receives
-  `(span, request, result)`. XHR's attribute hook receives `(span, xhr)`. Errors'
+  `(span, request, result)`, where `result` is a `Response` or `FetchInstrumentationError`.
+  XHR's request and attribute hooks receive `(span, xhr)`. Errors'
   `applyCustomAttributes(error)` returns additional attributes. Log-record hooks mutate a record.
 - Console captures `log`, `warn`, `error`, `info` and `debug` unless `logMethods` narrows the list.
   `messageSerializer(args)` controls the message body. Avoid collecting sensitive console output.
@@ -843,7 +849,9 @@ do not confuse them with the initialization object or loader configuration.
 - User actions currently capture `click` by default; `autoCapturedActions` selects actions.
   Review CSS selectors and `data-otel-*` element attributes for sensitive content.
 - Web Vitals `includeRawAttribution` defaults to `false`; enabling it includes attribution JSON in
-  the log body. Availability depends on browser performance APIs and user activity.
+  the log body. `reportAllChanges` reports interim CLS, INP and LCP values; `reportSoftNavs`
+  reports metrics for soft navigations where supported. Both default to `false`. `sanitizeUrl`
+  customizes the reported navigation URL. Availability depends on browser support and user activity.
 
 ### Runtime instrumentation controls
 
@@ -872,7 +880,7 @@ use their full instrumentation name, or `instrumentation` if unnamed. Repeated I
 `#3`, and so on in registration order, for example `fetch#2`. The built-in page-view entry uses
 `@microsoft/opentelemetry-browser/page-view`, not `page-view`.
 
-Runtime pause/resume supports only the pinned `@opentelemetry/browser-instrumentation` **0.8.1**
+Runtime pause/resume supports only the adapted `@opentelemetry/browser-instrumentation` **0.12.1**
 fetch, XHR, console, errors and user-action modules, plus the **same Web Vitals object** registered
 at startup. Web Vitals pause gates emission while its underlying observers remain registered;
 resume does not replace the object or register a new set of observers. Page views, navigation,
@@ -885,8 +893,8 @@ pauses, including when a replacement `updateCfg` resets the gates. The object's 
 is not a runtime collection-status API. Controls affect only this handle, even when browser patches
 are shared with other instances.
 
-Runtime add/remove/replace supports only pinned **0.8.1** fetch, XHR, console, errors and user-action
-objects. Construct candidates with `enabled: false`; they must be inactive and not owned by any
+Runtime add/remove/replace supports only adapted **0.12.1** fetch, XHR, console, errors and user-action
+objects. Construct fresh native candidates without enabling them; they must be inactive and not owned by any
 handle. Fetch/XHR candidates require an enabled trace pipeline, even when a collection gate is
 closed. No modules are imported or constructed by these methods. Added entries request collection
 immediately, subject to the gate; replacements preserve a manual pause. A replacement can use a
@@ -902,7 +910,8 @@ visible during replacement, and is released only after the new registration succ
 mutations attempt candidate cleanup and restoration of the previous registration. Objects whose
 cleanup fails remain privately owned and are included in shutdown cleanup; subsequent mutations
 reject when lifecycle state is uncertain. This cannot undo observed events, sent requests or injected
-headers. A removed object may be registered on another handle after successful cleanup. Shutdown
+headers. A native object cannot be registered on another handle after its first enable, because
+the upstream implementation locks its providers for the object's lifetime. Use a fresh instance. Shutdown
 attempts every remaining object, including unpublished candidates, in reverse ownership order.
 Errors-instrumentation cleanup failures receive one bounded retry using the retained listener
 references. The shutdown promise still reports the original error. Other failed cleanup, or a failed
@@ -1157,7 +1166,7 @@ later; to change enrichment at runtime, have the processor read application stat
 
 ```ts
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
-import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
+import type { SpanProcessor } from "@opentelemetry/sdk-trace";
 
 let tenant = "unknown";
 export const setTenant = (value: string): void => {
@@ -1225,7 +1234,7 @@ It generates a script; it does not itself initialize telemetry in the current pa
 | `connectionString`                                                           | Required non-empty string; becomes `cfg.azureMonitor.connectionString`.                                                                                           |
 | `src`                                                                        | This package version's immutable CDN IIFE URL. Custom URLs must expose `Microsoft.OpenTelemetry` as a classic script global.                                      |
 | `crossOrigin`                                                                | `"anonymous"`. Applied to the injected script.                                                                                                                    |
-| `integrity`                                                                  | Unset. Supply integrity metadata for the exact version and artifact.                                                                                              |
+| `integrity`                                                                  | **Unreleased.** Defaults to the embedded SHA-384 hash for the exact default CDN URL. Other URLs, including major aliases, have no default.                        |
 | `loadDelay`                                                                  | Immediate injection. A nonnegative delay in milliseconds adds nonblocking delayed loading.                                                                        |
 | `cdnFallback`                                                                | `false`. Retry backup Azure Monitor CDN hosts; requires a recognized CDN source URL.                                                                              |
 | `reportLoadFailure`                                                          | `false`. Report an `SDKLoadFailed` exception after bundle load attempts fail.                                                                                     |

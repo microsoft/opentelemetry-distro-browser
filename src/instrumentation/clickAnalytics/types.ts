@@ -1,8 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import type { LoggerProvider, LogRecord } from "@opentelemetry/api-logs";
-import type { InstrumentationConfig } from "@opentelemetry/instrumentation";
+import type { LoggerProvider, LogRecord } from "@opentelemetry/api";
 import type { BrowserInstrumentation } from "../../types.js";
 
 /**
@@ -60,7 +59,13 @@ export type ClickAnalyticsProperties = Record<
  *
  * @public
  */
-export interface ClickAnalyticsInstrumentationConfig extends InstrumentationConfig {
+export interface ClickAnalyticsInstrumentationConfig {
+  /**
+   * Selects Click Analytics in `getInstrumentations` and controls whether capture is enabled
+   * when applying configuration to an initialized instance.
+   */
+  enabled?: boolean;
+
   /** Automatically captures supported mouse and keyboard actions. @defaultValue true */
   readonly autoCapture?: boolean;
 

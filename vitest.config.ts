@@ -9,6 +9,8 @@ export const browserInstances = [
 ] satisfies NonNullable<NonNullable<TestUserConfig["browser"]>["instances"]>;
 
 export default defineConfig({
+  // Source unit tests run before the CDN build. Package and browser integration tests use its hash.
+  define: { DEFAULT_CDN_INTEGRITY: JSON.stringify(`sha384-${"A".repeat(64)}`) },
   resolve: {
     alias: [
       {
@@ -22,7 +24,6 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       "@opentelemetry/api",
-      "@opentelemetry/api-logs",
       "@opentelemetry/browser-instrumentation/experimental/errors",
       "@opentelemetry/browser-instrumentation/experimental/fetch",
       "@opentelemetry/browser-instrumentation/experimental/navigation",
@@ -35,8 +36,6 @@ export default defineConfig({
       "@opentelemetry/resources",
       "@opentelemetry/sdk-logs",
       "@opentelemetry/sdk-trace",
-      "@opentelemetry/sdk-trace-base",
-      "@opentelemetry/sdk-trace-web",
       "@opentelemetry/semantic-conventions",
       "@opentelemetry/semantic-conventions/incubating",
     ],

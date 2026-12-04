@@ -4,22 +4,33 @@
 import type {
   ContextManager,
   DiagLogLevel,
+  LoggerProvider,
   TextMapPropagator,
   TracerProvider,
 } from "@opentelemetry/api";
-import type { LoggerProvider } from "@opentelemetry/api-logs";
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
 import type { Resource } from "@opentelemetry/resources";
-import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
-import type { ConsoleInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/console";
-import type { ErrorsInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/errors";
-import type { FetchInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/fetch";
-import type { NavigationInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/navigation";
-import type { NavigationTimingInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/navigation-timing";
-import type { ResourceTimingInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
-import type { UserActionInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/user-action";
-import type { WebVitalsInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
-import type { XhrInstrumentationConfig } from "@opentelemetry/browser-instrumentation/experimental/xhr";
+import type { SpanProcessor } from "@opentelemetry/sdk-trace";
+import type { ConsoleInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/console";
+import type { ErrorsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/errors";
+import type { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
+import type { NavigationInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/navigation";
+import type { NavigationTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/navigation-timing";
+import type { ResourceTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
+import type { UserActionInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/user-action";
+import type { WebVitalsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
+import type { XhrInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/xhr";
+import type {
+  ConsoleInstrumentationOptions,
+  ErrorsInstrumentationOptions,
+  FetchInstrumentationOptions,
+  NavigationInstrumentationOptions,
+  NavigationTimingInstrumentationOptions,
+  ResourceTimingInstrumentationOptions,
+  UserActionInstrumentationOptions,
+  WebVitalsInstrumentationOptions,
+  XhrInstrumentationOptions,
+} from "./instrumentation/browserInstrumentation/options.js";
 import type { AzureMonitorOptions } from "./exporter/base.js";
 import type { PageViewInstrumentationConfig } from "./instrumentation/pageView/types.js";
 import type { ClickAnalyticsInstrumentationConfig } from "./instrumentation/clickAnalytics/types.js";
@@ -93,9 +104,8 @@ export interface DependencyInstrumentationOptions {
  * Selects and configures the instrumentations that `getInstrumentations` constructs.
  *
  * @remarks
- * Except for `dependencies`, each key configures one instrumentation using its own
- * configuration type, so every setting it supports is available and stays in step with its source
- * without being restated here.
+ * Each preset has a distribution-owned configuration type. Experimental upstream constructor
+ * options do not automatically become part of this public contract.
  *
  * `fetch` and `xhr` are constructed unless `enabled` is `false`. Every other instrumentation is
  * constructed only when `enabled` is `true`. Nothing is constructed until `getInstrumentations`
@@ -111,35 +121,35 @@ export interface InstrumentationOptions {
   /** Optional policy shared by the selected fetch and XHR instrumentations. */
   dependencies?: DependencyInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/errors`. */
-  errors?: ErrorsInstrumentationConfig;
+  /** Configuration for the browser errors preset. */
+  errors?: ErrorsInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/fetch`. */
-  fetch?: FetchInstrumentationConfig;
+  /** Configuration for the fetch preset. */
+  fetch?: FetchInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/xhr`. */
-  xhr?: XhrInstrumentationConfig;
+  /** Configuration for the XMLHttpRequest preset. */
+  xhr?: XhrInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/navigation`. */
-  navigation?: NavigationInstrumentationConfig;
+  /** Configuration for the navigation preset. */
+  navigation?: NavigationInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/navigation-timing`. */
-  navigationTiming?: NavigationTimingInstrumentationConfig;
+  /** Selects the navigation timing preset. */
+  navigationTiming?: NavigationTimingInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/resource-timing`. */
-  resourceTiming?: ResourceTimingInstrumentationConfig;
+  /** Configuration for the resource timing preset. */
+  resourceTiming?: ResourceTimingInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/user-action`. */
-  userAction?: UserActionInstrumentationConfig;
+  /** Configuration for the user action preset. */
+  userAction?: UserActionInstrumentationOptions;
 
   /** npm-only Application Insights-compatible click content. Prefer this or `userAction`, not both. */
   clickAnalytics?: ClickAnalyticsInstrumentationConfig;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/web-vitals`. */
-  webVitals?: WebVitalsInstrumentationConfig;
+  /** Configuration for the Web Vitals preset. */
+  webVitals?: WebVitalsInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/console`. */
-  console?: ConsoleInstrumentationConfig;
+  /** Configuration for the console preset. */
+  console?: ConsoleInstrumentationOptions;
 }
 
 /**
@@ -164,6 +174,23 @@ export interface BrowserInstrumentation {
   /** Stops observing before telemetry providers shut down. */
   disable(): void;
 }
+
+/**
+ * The nine pinned upstream browser instrumentations supported by the native lifecycle bridge.
+ * Construct 0.12.1 instances without enabling them before registration. Other native classes
+ * are not supported; custom classic instances can implement BrowserInstrumentation instead.
+ * @public
+ */
+export type BrowserNativeInstrumentation =
+  | ConsoleInstrumentation
+  | ErrorsInstrumentation
+  | FetchInstrumentation
+  | NavigationInstrumentation
+  | NavigationTimingInstrumentation
+  | ResourceTimingInstrumentation
+  | UserActionInstrumentation
+  | WebVitalsInstrumentation
+  | XhrInstrumentation;
 
 /**
  * Advanced configuration for browser trace context and propagation.
@@ -456,11 +483,11 @@ export interface MicrosoftOpenTelemetryBrowserOptions {
   logRecordProcessors?: LogRecordProcessor[];
   /**
    * Instrumentations owned and disabled by this handle. Do not share instances.
-   * Construct upstream fetch, XHR, console and navigation with `enabled: false` before registration.
+   * Construct native upstream instances without enabling them; classic instances use `enabled: false`.
    * Shared patches keep settings isolated. Fetch/XHR require an enabled trace pipeline.
    * Fetch uses the last writer's trace headers. XHR preserves existing headers.
    */
-  instrumentations?: readonly BrowserInstrumentation[];
+  instrumentations?: readonly (BrowserInstrumentation | BrowserNativeInstrumentation)[];
   /**
    * Page-view collection, which this distribution owns and turns on by itself.
    *
@@ -527,7 +554,7 @@ export interface MicrosoftOpenTelemetryBrowserUserContext {
  * @remarks
  * IDs use upstream module suffixes (fetch, xhr, console, errors, user-action, web-vitals),
  * full custom names or "instrumentation". Repeated IDs receive #2, #3, and so on.
- * Runtime pause/resume supports upstream 0.8.1 fetch, XHR, console, errors, user-action and
+ * Runtime pause/resume supports adapted upstream 0.12.1 fetch, XHR, console, errors, user-action and
  * the same Web Vitals object only. Page views, navigation, timing and custom modules are
  * startup/shutdown-only. Web Vitals callbacks remain registered while emission is paused.
  * Runtime add/remove/replace supports only fetch, XHR, console, errors and user-action.
@@ -541,7 +568,10 @@ export interface MicrosoftOpenTelemetryBrowserInstrumentations {
    * Binds this instance's providers, then enables collection subject to its network gate.
    * Fetch/XHR require an enabled trace pipeline. No modules are imported or constructed.
    */
-  add(id: string, instrumentation: BrowserInstrumentation): Promise<void>;
+  add(
+    id: string,
+    instrumentation: BrowserInstrumentation | BrowserNativeInstrumentation,
+  ): Promise<void>;
   /**
    * Disables and removes a supported entry, releasing ownership only after successful cleanup.
    * In-flight requests can still complete; removing Web Vitals or startup-only modules rejects.
@@ -552,7 +582,10 @@ export interface MicrosoftOpenTelemetryBrowserInstrumentations {
    * requested enablement. The candidate's kind determines its gate. Lifecycle failures attempt
    * rollback; uncertain objects remain owned for shutdown. Web Vitals replacement rejects.
    */
-  replace(id: string, instrumentation: BrowserInstrumentation): Promise<void>;
+  replace(
+    id: string,
+    instrumentation: BrowserInstrumentation | BrowserNativeInstrumentation,
+  ): Promise<void>;
   /**
    * Pauses/resumes collection for this instance. Serialized with updateCfg. Rejects unknown IDs,
    * unsupported modules and operations after shutdown. Resuming never opens a closed network
