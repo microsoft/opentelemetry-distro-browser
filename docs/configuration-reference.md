@@ -682,6 +682,10 @@ they start and logs when emitted; later identity changes are not retroactive.
 | `userContext.clearAuthenticatedUserContext()`                                 | Clears this handle's authenticated identity and deletes its auth cookie, honoring cookie disablement/deferral. Does not change anonymous identity.                                                                                                                                                                                                          |
 | `userContext.setEnabled(enabled)`                                             | Changes identity persistence and anonymous-ID enrichment independently of `storage.enabled`, retaining in-memory authenticated identity. Disabling purges both identity cookies and pending writes even while cookie access is disabled. Re-enabling does not implicitly opt memory-only authentication into persistence.                                   |
 
+Calling `clearAuthenticatedUserContext()` does not delete or expire the anonymous-user cookie
+(`ai_user`) or session cookie (`ai_session`), reset their IDs, or reset their expiry timers.
+Their normal expiry rules still apply; clearing authenticated identity does not start a new visit.
+
 Cookies are shared within their configured prefix, domain and path, but each active handle keeps
 its own identity state. Update every active handle on sign-out. Starting with `userContext.enabled:
 false` avoids identity persistence access without erasing existing cookies; an explicit
