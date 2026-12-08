@@ -1,11 +1,38 @@
 # Architecture
 
-**Status:** Proposed. Part of the [implementation plan](IMPLEMENTATION_PLAN.md).
+**Status:** Implemented system overview followed by the historical proposal. Part of the
+[implementation plan](IMPLEMENTATION_PLAN.md).
 
-This is the original design proposal, not the current package or public API reference.
-The provisional packages and interfaces below are not published APIs. See the
+The original design proposal is retained below; its provisional packages and interfaces are not
+published APIs or a list of unfinished GA work. See the
 [configuration reference](../docs/configuration-reference.md) and
 [public declarations](../src/types.ts) for the implemented contract.
+
+## Current implementation
+
+The repository publishes one package, `@microsoft/opentelemetry-browser`, not the proposed package
+family below. Its entry points are `.`, `./instrumentations`, `./snippet`, `./debug` and
+`./package.json`; `./debug` is an unreleased addition. ESM/CommonJS and standalone browser outputs
+are described in [packaging](../docs/packaging.md). The snippet entry is ESM-only.
+
+| Boundary | Implemented behavior |
+|---|---|
+| Initialization and lifecycle | `useMicrosoftOpenTelemetry()` starts a per-call handle with `forceFlush()`, `shutdown()`, identity, cookie, configuration and instrumentation controls. There is no public distribution factory or `createInstance()` API. |
+| Routing | Trace and log globals from `@opentelemetry/api` route acquisition to instance-owned providers. Acquired tracers/loggers remain bound; compatible distribution copies coordinate within one realm. |
+| Shared browser state | Patches fan out to instance-owned subscribers for supported modules. Page context and page-operation correlation are realm-wide; pipelines, identity, sessions and lifecycle remain instance-owned. |
+| Context and propagation | W3C Trace Context and Baggage are page-wide registrations. Explicit application context wins; asynchronous propagation requires explicit context. Initial server trace extraction is implemented in unreleased source, while SPA routes start independent traces. |
+| Instrumentation | Distribution-owned preset options map to pinned upstream modules. Classic registration and the native first-enable lifecycle bridge coexist; native objects cannot be rebound after initialization. |
+| Export | Standard processors compose custom exporters. Azure Monitor is optional, in the same package; without a configured destination or processors, no telemetry exports. There are no default OTLP exporters. |
+| Persistence | Anonymous identity and sessions are cookie-first. Web Storage and cookies have independent access controls; the unsent same-tab buffer is not durable offline persistence. |
+| Configuration and diagnostics | Only documented runtime fields can change. Diagnostics are page-wide with first-initialization ownership; HTTP configuration sync and diagnostic thresholds are unreleased additions. |
+
+These are implementation facts, not GA sign-offs. [M4](M4_PLANNING.md) owns the remaining API,
+telemetry, support and acceptance contracts.
+
+## Historical design proposal
+
+The remainder preserves the original exploration, including old package names, separate Logs API
+imports, lifecycle sketches and alternatives that were not selected.
 
 How the distribution is put together: the global bridge, the instance model, the
 routing provider, the instrumentation bridge, context, export, the package

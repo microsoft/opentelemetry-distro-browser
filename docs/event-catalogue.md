@@ -7,6 +7,15 @@ modify them. Browser conventions are experimental/development-stability; the dis
 page-view schema is not an upstream stable convention. Click Analytics uses vendor extension
 attributes, not official OpenTelemetry semantic conventions. Pin versions and review schema changes.
 
+This is the released beta schema reference, not a frozen GA contract or a complete rebaseline of
+current `main`. Unreleased source pins browser instrumentations 0.12.1 and API 1.10.0 / SDK 3.1.1.
+The [dependency policy](dependency-policy.md) describes that cohort. Before GA, reconcile every
+upstream event with the catalogue and gate its Azure Monitor projection with instrumentation-to-envelope
+contract tests; existing converter and ingestion tests do not alone freeze that whole surface.
+Unreleased dependency enrichment adds opt-in header, error-status and phase-duration attributes;
+see [DependencyInstrumentationOptions](../src/types.ts). Exception attachments
+below are also unreleased. The [changelog](../CHANGELOG.md) identifies publication boundaries.
+
 See [getting started](../README.md#getting-started) and the
 [configuration reference](configuration-reference.md) for setup. Timing support varies by browser,
 so an enabled instrumentation does not guarantee every event or attribute appears.
@@ -170,7 +179,7 @@ details are represented by string attributes `exception.type`, `exception.messag
 can add fields. Error messages and stacks may contain URLs and application data; review them before
 exporting. These are log records, not automatically created error spans.
 
-Opt-in [exception attachments](configuration-reference.md#exception-attachments) add
+Unreleased, opt-in [exception attachments](configuration-reference.md#exception-attachments) add
 `exceptionScripts` (JSON script metadata array) and `exceptionLog` (newline-separated application log text),
 each capped at 8 KiB UTF-8. These also apply to manually emitted exception logs and `exception`
 span events. Neither attachment is collected by default, and log text is not redacted.

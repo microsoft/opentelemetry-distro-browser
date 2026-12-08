@@ -56,3 +56,18 @@ surface, separate from the preset options.
 
 Automated dependency update tooling may open pull requests, but it must not merge OpenTelemetry
 updates automatically.
+
+## GA decisions still required
+
+The policy above describes current dependency management, not an approved GA servicing promise.
+Before the [M4 release](../planning/M4_PLANNING.md), record:
+
+- The supported public native-instrumentation boundary. Preset option interfaces are owned, but
+  `BrowserNativeInstrumentation` still names experimental upstream classes in the API reports.
+- The versioned telemetry contract and instrumentation-to-envelope checks required for an upgrade,
+  in addition to the existing API, exporter mapping and browser checks.
+- The servicing branch, maintenance owner and security-backport policy.
+- The approval criteria and owner for patching or vendoring an upstream module if upstream breaks
+  or stalls, including how to return to the upstream package.
+
+These are pending decisions; exact pins and a successful upgrade do not settle them.

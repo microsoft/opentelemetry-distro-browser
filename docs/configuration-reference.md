@@ -98,6 +98,8 @@ initialization for diagnostic telemetry.
 
 ### Exception attachments
 
+**Unreleased:** these options are implemented on `main`, not in `0.1.0-beta.2`.
+
 `expCfg` is startup-only and follows the ApplicationInsights-JS names:
 
 | Option               | Default and behavior                                                                                                                                                                                                                                                                                                                                                                             |
@@ -218,9 +220,12 @@ and [OTLP sample](../samples/README.md#otlp-configuration); allow the browser or
 never embed secrets in exporter headers.
 
 Each handle owns its processors and instrumentations. Do not reuse those objects across handles.
-Processor ownership transfers when provider startup begins, including failed startup. Construct
-upstream fetch, XHR, console and navigation instances with `enabled: false`; the distribution binds
-providers before enabling them. The helper already does this.
+Processor ownership transfers when provider startup begins, including failed startup. In the
+unreleased API 1.10 / SDK 3 cohort, construct native upstream instrumentations without enabling
+them; providers and configuration lock at first enable. Later registration requires a fresh native
+object. Classic instrumentations retain their `enabled: false` construction pattern.
+`getInstrumentations()` handles the pinned lifecycle bridge; see
+[instrumentation ownership](#browser-instrumentation-options).
 
 ### Customer SDK Stats (npm only)
 
@@ -727,6 +732,7 @@ down and initialize a new handle to change `storage.enabled`.
 | `pageView.applyCustomLogRecordData`      | `(logRecord: LogRecord) => void` | Unset. Mutates the page-view log immediately before emission.                                                                                                      |
 | `pageView.softNavigationSettleTimeoutMs` | `number`, milliseconds           | `10000`. Upper bound for settling soft navigations before emitting a capped duration.                                                                              |
 | `pageView.useNavigationApiIfAvailable`   | `boolean`                        | `false`. Prefer the experimental Navigation API when present, otherwise use History-based observation.                                                             |
+| `pageView.useServerTraceContext`         | `boolean`                        | **Unreleased.** `true`. Continue server W3C context for the initial page; `false` starts a new page trace.                                                         |
 
 Default sensitive parameter names are `sig`, `Signature`, `AWSAccessKeyId`, `X-Goog-Signature`,
 `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `code`, `token`, `access_token`,
@@ -737,6 +743,12 @@ The default name falls back from the route resolver to `document.title`, then `l
 Use route patterns for aggregation. Soft-navigation duration is a heuristic, not a document-load
 measurement. Pending page views are finalized when hidden, including tab switches; returning to a
 visible tab does not itself start another page view. See [duration sources](event-catalogue.md#page-view-duration-sources).
+
+Unreleased server context extraction reads `traceparent` and `tracestate` from document meta tags,
+then navigation `Server-Timing` entries. Missing or invalid parents fall back to a new trace.
+SPA routes remain independent and explicit application span context takes precedence.
+`useServerTraceContext` can be set through npm or direct SDK initialization, not the generated
+loader's JSON settings.
 
 ### URL redaction
 
@@ -804,6 +816,11 @@ duplicate reporting. Without storage, the tracker drops its visit on `pagehide` 
 BFCache away time.
 
 ## Browser instrumentation options
+
+The distribution-owned option types and native first-enable lifecycle in this section describe
+unreleased source using API 1.10 / SDK 3 and browser instrumentations 0.12.1. For beta.2, use the
+declarations shipped with that package rather than assuming these new type names and native
+lifecycle rules are available.
 
 Import `getInstrumentations` from `@microsoft/opentelemetry-browser/instrumentations`, await it, and
 pass the returned array as `instrumentations`. Calling the helper is opt-in: without it, fetch and

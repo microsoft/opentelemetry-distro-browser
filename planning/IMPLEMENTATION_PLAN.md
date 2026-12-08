@@ -4,11 +4,18 @@
 **Approach:** Greenfield browser distribution built on upstream OpenTelemetry APIs
 **Release baseline:** `@microsoft/opentelemetry-browser@0.1.0-beta.2`; see [release notes](../CHANGELOG.md)
 **Prior evidence:** Multi-instance browser PoC in [`../poc/`](../poc/)
-**Upstream alignment verified:** 2026-09-10 against
+**Historical upstream alignment:** 2026-09-10 against
 [`open-telemetry/opentelemetry-browser`](https://github.com/open-telemetry/opentelemetry-browser)
-`main` @ `c0df3d6`
+`main` @ `c0df3d6`; not a verification of today's upstream revision
+**Implementation review:** 2026-12-08 against this repository's `main`
 
 This document holds the *why*. Everything else has its own document.
+
+The published baseline and current source are different: API 1.10.0, SDK 3.1.1, browser SDK 0.9.1
+and browser instrumentations 0.12.1 are pinned on `main`, alongside additions listed under
+[Unreleased](../CHANGELOG.md#unreleased). The [dependency policy](../docs/dependency-policy.md)
+records the current compatibility boundary. Do not infer publication or GA acceptance from merged
+implementation; [M4](M4_PLANNING.md) separates remaining decisions, validation and release gates.
 
 | Document | What it covers |
 |---|---|
@@ -57,8 +64,8 @@ multi-instance boundary requires one.
 The multi-instance PoC is the evidence base. Full assertion list in
 [`poc/README.md`](../poc/README.md).
 
-**Settled.** One provider per signal can be registered with the real
-`@opentelemetry/api` and `@opentelemetry/api-logs` and route to multiple logical
+**Settled.** One provider per signal can be registered with the
+then-separate `@opentelemetry/api` and `@opentelemetry/api-logs` packages and route to multiple logical
 SDK instances. Instance selection happens during `getTracer()` / `getLogger()`
 via an upstream `Context` value, and the returned tracer or logger keeps that
 instance permanently - including when two consumers share a scope and when
@@ -83,37 +90,31 @@ status of this work.
 
 ## 4. Upstream Browser Alignment
 
-Verified 2026-09-10 against `open-telemetry/opentelemetry-browser` `main` @
-`c0df3d6`. Re-verify before each phase; much of this is still moving.
+The original review was against `open-telemetry/opentelemetry-browser` `main` @ `c0df3d6` on
+2026-09-10. That review is historical, not verification of today's upstream. In the
+current pinned cohort:
 
-1. **There is no browser-specific OTel API package**, and none is planned.
-   `@opentelemetry/api` stays a peer dependency of both browser packages, so
-   upstream-API-first is unchanged.
-2. **Browser occurrences are events on the Logs API.**
-   `@opentelemetry/browser-instrumentation` depends only on
-   `@opentelemetry/api-logs`, and every occurrence instrumentation calls
-   `logger.emit({ eventName, severityNumber, attributes })`.
-3. **Spans are reduced, not removed.** fetch and XHR still produce
-   `SpanKind.CLIENT` spans with `traceparent` injection. A logs-only
-   distribution would diverge from upstream. Metrics are the signal actually
-   displaced, and that choice is still contested upstream.
-4. **Correlation is attribute-based**: `session.id` and
-   `browser.document.url.full` stamped on every log and span, with timestamp
-   proximity replacing click-to-request parenting. Browser events carry no trace
-   context in practice.
-5. **The foundations are unstable.** The logs packages are `0.x`, five of the
-   seven browser event definitions are unmerged, and **page view has no semantic
-   convention at all**. Mitigation: keep event names and attribute keys behind an
-   internal mapping layer for distribution-owned browser instrumentation, so a
-   convention change is a table edit rather than an instrumentation rewrite.
+- Trace and Logs APIs come from `@opentelemetry/api` 1.10.0; the Logs SDK is stable at 3.1.1.
+- Browser packages remain experimental and bring in `@opentelemetry/browser-api` transitively.
+- The nine browser preset option interfaces are distribution-owned. Direct native registration
+  still exposes a pinned experimental compatibility surface that needs an explicit GA decision.
+- Native providers/configuration bind on first enable; the distribution bridges that lifecycle
+  without replacing upstream collection logic. Reuse after removal requires fresh native objects.
 
-Several upstream facts invalidate earlier assumptions: the Events API was
-removed and `event.name` is a top-level LogRecord field; Zone.js is abandoned, so
-async parenting must be explicit; `WebTracerProvider` is deprecated in favor of
-`BasicTracerProvider`; span-based user-interaction and document-load
-instrumentation are being deprecated; and fetch/XHR instrumentation is moving out
-of `opentelemetry-js` into `opentelemetry-browser`, which is the repository to
-track.
+Re-verify upstream behavior when changing pins; see the [upgrade policy](../docs/dependency-policy.md).
+
+The original review established the logs-first model for browser occurrences:
+`logger.emit({ eventName, severityNumber, attributes })`, with fetch/XHR retained as CLIENT spans
+and no browser Metrics SDK ahead of an upstream decision. The Events API was removed; `eventName`
+is a top-level log field, not an `event.name` attribute. Browser instrumentation direction is tracked
+in `open-telemetry/opentelemetry-browser`, not assumed from the old span-based document-load and
+user-interaction packages.
+
+The distribution now correlates page views, spans and logs through a shared page operation while
+preserving explicit context. Its page-view conventions remain distribution-owned, and unstable
+upstream event fields still need the M4 telemetry contract. Old observations about separate Logs
+API packages, unstable Logs SDK versions, or the absence of a browser API package are superseded
+by the pinned cohort above. Async parenting remains explicit rather than using Zone.js.
 
 ## 5. Scope
 
@@ -145,7 +146,9 @@ Insights SDK, or making a legacy AI API the primary surface. Adding built-in
 routing to a backend or wire format. Transparently supporting every browser
 instrumentation in the first release, or claiming arbitrary multi-instance
 auto-instrumentation is safe before shared patch behavior is proven. Hiding
-unavoidable global OTel constraints from users.
+unavoidable global OTel constraints from users. No `track*` surface or compatibility shim is
+published by this repository. A separately scoped shim and its relationship to GA or legacy SDK
+deprecation require the [M4 scope decision](M4_PLANNING.md#decisions-and-execution-order).
 
 ## 6. Open Decisions
 
@@ -155,6 +158,10 @@ Milestone-scoped decisions live in the milestone that owns them:
 [`M2_PLANNING.md`](M2_PLANNING.md),
 [`M3_PLANNING.md`](M3_PLANNING.md) and
 [`M4_PLANNING.md`](M4_PLANNING.md). What remains here is owned by no single milestone.
+
+M4 now owns the GA-blocking M3 subset, exception defaults, any separate compatibility-shim
+requirement, the experimental native-registration boundary, and upstream servicing/contingency.
+Those are open decisions, not missing implementations to assume are all required.
 
 - **Whether to expand property mangling.** CDN bundles already shorten `_`-prefixed private members
   with SWC, preserving cross-bundle members explicitly; ESM size-check bundles do not mangle

@@ -1,5 +1,11 @@
 # Browser package output
 
+This document describes build and publication tooling on `main`, including unreleased changes.
+The published baseline is `0.1.0-beta.2`; `./debug` and the API 1.10 / SDK 3 cohort are not in that
+release. Check the [changelog](../CHANGELOG.md) before applying current-source guidance to an
+installed package. Tooling availability does not prove that a version or alias has been published
+or activated.
+
 The [M0 planning document](../planning/M0_PLANNING.md) started with ES2022 ESM output.
 `npm run build` now also emits CommonJS for npm bundlers and self-contained UMD and IIFE artifacts
 for the browser:
