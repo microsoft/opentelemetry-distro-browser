@@ -6,6 +6,11 @@ single-instance and ES2022 ESM-only, and does not build its own SDK.
 
 Status: complete. `0.1.0-beta.1` was published to npm and the CDN (#125). For current versioned CDN destinations, see [packaging](../docs/packaging.md#cdn-and-loader-snippet). Follow-up work is tracked in M2 and M3.
 
+This is the historical M0 delivery record, not today's feature or size baseline. The current
+published baseline is beta.2; later multi-instance, cookie, package-format and SDK-version changes
+are recorded in the [changelog](../CHANGELOG.md) and [M1](M1_PLANNING.md) through [M4](M4_PLANNING.md).
+The paperwork files listed below do not establish GA compliance or support approval.
+
 ## Shipped
 
 | Item | Description |

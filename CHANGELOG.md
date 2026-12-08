@@ -22,6 +22,9 @@ All notable changes to this package are documented in this file.
 
 ### Changed
 
+- Refresh GA planning and migration guidance against implemented and unreleased behavior.
+  Separate remaining scope decisions and acceptance gates from shipped features, and replace
+  support-template placeholders with the current repository issue route.
 - Declare `enabled` directly on `ClickAnalyticsInstrumentationConfig` instead of inheriting it
   from OpenTelemetry's instrumentation package.
 - Export distribution-owned TypeScript option types for the nine browser presets from
