@@ -277,17 +277,17 @@ export class OfflineStore {
 
   #getSynchronousStore(): WebStorageBatchStore | undefined {
     if (this.#primary instanceof WebStorageBatchStore) return this.#primary;
-    if (!this.#primary && this.#providers[0] === StorageProviders.SessionStorage) {
+    if (this.#primary) return this.#getUnload();
+     for (const provider of this.#providers) {
+      if (provider === StorageProviders.IndexedDb) return this.#getUnload();
       try {
-        const session = this.#web(StorageProviders.SessionStorage);
-        if (session) return session;
+        const store = this.#web(provider);
+        if (store) return store;
       } catch {
-        // Accessing the SessionStorage getter can throw before the probe.
+        // Try the next configured synchronous provider.
       }
-      if (this.#providers.every((provider) => provider === StorageProviders.SessionStorage))
-        return undefined;
     }
-    return this.#getUnload();
+    return undefined;
   }
 
   #warn(): void {
@@ -335,6 +335,11 @@ class WebStorageBatchStore implements BatchStore {
   }
 
   public add(batch: StoredBatch): boolean {
+    const singleBatchValue = JSON.stringify({
+       lastAccessTime: Date.now(),
+       evts: { [batch.id]: batch },
+    });
+    if (singleBatchValue.length > this.policy.maxStorageSizeInBytes) return false;
     let batches = this.read();
     for (;;) {
       try {
