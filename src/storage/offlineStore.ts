@@ -278,7 +278,7 @@ export class OfflineStore {
   #getSynchronousStore(): WebStorageBatchStore | undefined {
     if (this.#primary instanceof WebStorageBatchStore) return this.#primary;
     if (this.#primary) return this.#getUnload();
-     for (const provider of this.#providers) {
+    for (const provider of this.#providers) {
       if (provider === StorageProviders.IndexedDb) return this.#getUnload();
       try {
         const store = this.#web(provider);
@@ -336,8 +336,8 @@ class WebStorageBatchStore implements BatchStore {
 
   public add(batch: StoredBatch): boolean {
     const singleBatchValue = JSON.stringify({
-       lastAccessTime: Date.now(),
-       evts: { [batch.id]: batch },
+      lastAccessTime: Date.now(),
+      evts: { [batch.id]: batch },
     });
     if (singleBatchValue.length > this.policy.maxStorageSizeInBytes) return false;
     let batches = this.read();
