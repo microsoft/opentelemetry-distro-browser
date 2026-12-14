@@ -516,6 +516,40 @@ describe("offline batch storage", () => {
     },
   );
 
+  it.each([
+    [StorageProviders.LocalStorage, StorageProviders.LocalStorage],
+    [StorageProviders.SessionStorage, StorageProviders.SessionStorage],
+    [StorageProviders.IndexedDb, StorageProviders.LocalStorage],
+  ])(
+    "cleans only once when an unload write opens provider %s before async initialization",
+    async (provider, webProvider) => {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      const web = webProvider === StorageProviders.LocalStorage ? local : testSessionStorage;
+      const seedStore = createStore({ providers: [webProvider] });
+      const older = await seedStore.add("a".repeat(250), 3);
+      clock.mockReturnValue(now + 1);
+      const newer = await seedStore.add("b".repeat(250), 3);
+      expect(older).toEqual(expect.any(String));
+      expect(newer).toEqual(expect.any(String));
+      clock.mockReturnValue(now + 101);
+      const options = {
+        providers: [provider],
+        inStorageMaxTime: 100,
+        EventsToDropPerTime: 1,
+        maxStorageSizeInBytes: web.getItem(key())!.length,
+      };
+      const body = "c".repeat(150);
+      expect(createStore(options).addForUnload(body)).toBeUndefined();
+      const store = createStore({ ...options, autoClean: true });
+      const saved = store.addForUnload(body);
+      expect(saved).toEqual(expect.any(String));
+      expect((await store.read()).map((batch) => batch.id)).toEqual([newer, saved]);
+      expect(store.addForUnload(body)).toEqual(expect.any(String));
+      expect((await store.read()).map((batch) => batch.id)).toContain(newer);
+    },
+  );
+
   it("keeps storage usable when initialization cleanup fails", async () => {
     await createStore().add("original");
     vi.spyOn(local, "getItem").mockImplementationOnce(() => {

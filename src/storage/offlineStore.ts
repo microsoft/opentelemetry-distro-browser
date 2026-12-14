@@ -77,6 +77,7 @@ export class OfflineStore {
   readonly #providers: readonly StorageProvider[];
   readonly #autoClean: boolean;
   readonly #policy: StoragePolicy;
+  readonly #autoCleanedWebStorage = new WeakSet<Storage>();
   #primary: BatchStore | undefined;
   #unload: WebStorageBatchStore | undefined;
   #ready: Promise<BatchStore | undefined> | undefined;
@@ -245,7 +246,10 @@ export class OfflineStore {
     }
     if (!this.#primary) return undefined;
     if (this.#autoClean) {
-      await this.#runAcrossStores(this.#primary, (store) => store.clean());
+      // Web Storage is cleaned when opened, including when opened first for unload.
+      await this.#runAcrossStores(this.#primary, (store) =>
+        store instanceof IndexedDbBatchStore ? store.clean() : true,
+      );
     }
     return this.#primary;
   }
@@ -266,9 +270,19 @@ export class OfflineStore {
       storage.removeItem(probe);
     } catch (error) {
       // A full store is still usable: an add can evict this namespace's eligible batches.
-      if (!isQuotaError(error) || !storage.length) throw error;
+      if (!isQuotaError(error) || !storage.getItem(this.#name)) throw error;
     }
-    return new WebStorageBatchStore(storage, this.#name, this.#policy, area);
+    const store = new WebStorageBatchStore(storage, this.#name, this.#policy, area);
+    if (this.#autoClean && !this.#autoCleanedWebStorage.has(storage)) {
+      this.#autoCleanedWebStorage.add(storage);
+      try {
+        store.clean();
+      } catch {
+        // Cleanup is best effort; the provider may still accept writes.
+        this.#warn();
+      }
+    }
+    return store;
   }
 
   #getUnload(): WebStorageBatchStore | undefined {
