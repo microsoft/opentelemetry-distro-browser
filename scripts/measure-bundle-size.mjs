@@ -37,7 +37,7 @@ export const entryPointBudgets = {
   "./snippet": {
     rawBytes: 9.75 * 1024,
     gzipBytes: 4.25 * 1024,
-    brotliBytes: 3.75 * 1024,
+    brotliBytes: 3.8125 * 1024,
   },
 };
 

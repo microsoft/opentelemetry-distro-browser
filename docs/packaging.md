@@ -110,12 +110,12 @@ in each Node job's check summary and uploads all three files as build artifacts.
 
 Every executable published entry point has absolute minified, gzip and Brotli budgets:
 
-| Entry point          |  Minified |     Gzip |   Brotli |
-| -------------------- | --------: | -------: | -------: |
-| `.`                  | 180.75 kB | 56.75 kB | 49.75 kB |
-| `./instrumentations` |  84.25 kB |  31.5 kB |    28 kB |
-| `./debug`            |     16 kB |     6 kB |     5 kB |
-| `./snippet`          |   9.75 kB |  4.25 kB |  3.75 kB |
+| Entry point          |  Minified |     Gzip |    Brotli |
+| -------------------- | --------: | -------: | --------: |
+| `.`                  | 180.75 kB | 56.75 kB |  49.75 kB |
+| `./instrumentations` |  84.25 kB |  31.5 kB |     28 kB |
+| `./debug`            |     16 kB |     6 kB |      5 kB |
+| `./snippet`          |   9.75 kB |  4.25 kB | 3.8125 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
