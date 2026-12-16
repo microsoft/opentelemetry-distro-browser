@@ -80,6 +80,9 @@ All notable changes to this package are documented in this file.
 - Add internal storage for future opt-in Azure Monitor offline delivery. It defaults to
   `localStorage` with IndexedDB fallback and uses Application Insights JS retention and eviction
   defaults. Exporter replay and public configuration are not included, and CDN bundles are unchanged.
+- Add internal Azure Monitor exporter support for persisting unsent batches and replaying them
+  when connectivity returns. Replay honors `Retry-After` and retries only the outstanding items
+  after partial acceptance.
 
 ## 0.1.0-beta.2 - 2026-11-05
 

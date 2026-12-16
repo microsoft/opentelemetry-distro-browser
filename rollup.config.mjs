@@ -21,7 +21,11 @@ const cdnFeatures = {
   transform(code, id) {
     if (!/[\\/]src[\\/]shared[\\/]buildFeatures\.ts$/.test(id)) return null;
     const source = new MagicString(code);
-    for (const name of ["CUSTOMER_SDK_STATS_ENABLED", "CLICK_ANALYTICS_ENABLED"]) {
+    for (const name of [
+      "CUSTOMER_SDK_STATS_ENABLED",
+      "CLICK_ANALYTICS_ENABLED",
+      "OFFLINE_DELIVERY_ENABLED",
+    ]) {
       const declaration = `export const ${name} = true;`;
       const index = code.indexOf(declaration);
       if (index === -1) this.error(`${name} build flag was not found.`);

@@ -20,7 +20,7 @@ import { createInternalSdkStats, reportFailure, type InternalSdkStats } from "./
 import { getInternalSdkStatsConfiguration } from "./sdkStatsConfiguration.js";
 import { SessionBuffer, sessionBufferStorage } from "./sessionBuffer.js";
 import { throwErrors, waitForAll } from "../shared/lifecycle.js";
-import { CUSTOMER_SDK_STATS_ENABLED } from "../shared/buildFeatures.js";
+import { CUSTOMER_SDK_STATS_ENABLED, OFFLINE_DELIVERY_ENABLED } from "../shared/buildFeatures.js";
 import type { AzureMonitorBaseData, AzureMonitorEnvelope } from "./telemetryModels.js";
 import {
   createCustomerSdkStats,
@@ -35,6 +35,33 @@ const noop = (): void => {};
 
 /** Internal per-destination policy; standalone exporter options remain startup-only. */
 export const unloadBeaconPolicies = new WeakMap<object, () => boolean>();
+
+export interface OfflinePolicy {
+  replay(): Promise<void>;
+  dispose(): Promise<void> | undefined;
+  send(
+    body: string,
+    envelopes: readonly AzureMonitorEnvelope[],
+    buffer?: SessionBuffer,
+    id?: number,
+  ): Promise<SenderResultType>;
+}
+
+export interface OfflineDestination {
+  readonly namespace: string;
+  readonly instrumentationKey: string;
+  readonly sender: Sender;
+  readonly signal: AbortSignal;
+  readonly stats: CustomerSdkStats | undefined;
+  readonly classify: (result: SenderResultType) => ExportResult;
+}
+
+/** Internal opt-in. No concrete offline provider is imported by the default entry points. */
+export const offlinePolicies = new WeakMap<
+  object,
+  (destination: OfflineDestination) => OfflinePolicy | undefined
+>();
+const offlineClients = new WeakMap<AzureMonitorExportClient, OfflinePolicy>();
 
 /**
  * Azure Monitor destination configuration.
@@ -118,13 +145,35 @@ export class AzureMonitorExportClient {
     // from the previous page load in this tab go out before any new telemetry. Storage failures
     // only log a warning.
     const storage = sessionBufferStorage.get(options);
+    if (OFFLINE_DELIVERY_ENABLED && storage !== null) {
+      const offline = offlinePolicies.get(options);
+      if (offline && globalThis.navigator?.locks) {
+        const delivery = offline({
+          namespace: `${instrumentationKey}|${ingestionEndpoint}`,
+          instrumentationKey,
+          sender: this.#sender,
+          signal: this.#controller.signal,
+          stats: this.itemStats,
+          classify: toSingleExportResult,
+        });
+        if (delivery) {
+          offlineClients.set(this, delivery);
+          this.#track(delivery.replay());
+        }
+      }
+    }
     this.#buffer =
       storage === null
         ? undefined
         : new SessionBuffer(`${instrumentationKey}|${ingestionEndpoint}`, storage);
     for (const [id, body] of this.#buffer?.adopt() ?? []) {
+      const envelopes = JSON.parse(body) as AzureMonitorEnvelope[];
+      const offline = OFFLINE_DELIVERY_ENABLED ? offlineClients.get(this) : undefined;
       this.#track(
-        this.#send(body, JSON.parse(body) as AzureMonitorEnvelope[], false, id).then(noop, noop),
+        (offline
+          ? offline.send(body, envelopes, this.#buffer, id)
+          : this.#send(body, envelopes, false, id)
+        ).then(noop, noop),
       );
     }
   }
@@ -198,6 +247,8 @@ export class AzureMonitorExportClient {
       return;
     }
     const { requests, dropped, error } = batchResult;
+    // An unloading document cannot wait for an origin-wide lock. Keep the synchronous handoff.
+    const offline = OFFLINE_DELIVERY_ENABLED && !unloading ? offlineClients.get(this) : undefined;
     // Envelopes that cannot fit the unload beacon wait for the next page load.
     if (dropped.length > 0) {
       const id = this.#buffer?.add(JSON.stringify(dropped));
@@ -214,7 +265,9 @@ export class AzureMonitorExportClient {
     }
     const operation = Promise.allSettled(
       requests.map(({ body, envelopes: batchEnvelopes }) =>
-        this.#send(body, batchEnvelopes, unloading),
+        OFFLINE_DELIVERY_ENABLED && offline
+          ? offline.send(body, batchEnvelopes, this.#buffer)
+          : this.#send(body, batchEnvelopes, unloading),
       ),
     )
       .then((results) => {
@@ -328,6 +381,10 @@ export class AzureMonitorExportClient {
 
   public forceFlush(): Promise<void> {
     if (this.#stopped) return this.#shutdown ?? Promise.resolve();
+    if (OFFLINE_DELIVERY_ENABLED) {
+      const offline = offlineClients.get(this);
+      if (offline) this.#track(offline.replay());
+    }
     const report = () =>
       waitForAll(
         [
@@ -355,6 +412,11 @@ export class AzureMonitorExportClient {
     if (this.#stopped) return Promise.resolve();
     this.#stopped = true;
     const timer = setTimeout(() => this.#controller.abort(), MAX_SHUTDOWN_WAIT_MS);
+    if (OFFLINE_DELIVERY_ENABLED) {
+      const replay = offlineClients.get(this)?.dispose();
+      offlineClients.delete(this);
+      if (replay) this.#track(replay);
+    }
     const pending = this.#drain().finally(() => this.#buffer?.dispose());
     this.#shutdown = waitForAll(
       [

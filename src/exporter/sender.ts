@@ -23,7 +23,7 @@ import {
 import type { AzureMonitorEnvelope } from "./telemetryModels.js";
 import type { InternalSdkStats } from "./sdkStats.js";
 import type { CustomerSdkStats } from "./customerSdkStats.js";
-import { CUSTOMER_SDK_STATS_ENABLED } from "../shared/buildFeatures.js";
+import { CUSTOMER_SDK_STATS_ENABLED, OFFLINE_DELIVERY_ENABLED } from "../shared/buildFeatures.js";
 import {
   getKeepaliveReservations,
   registerSdkIngestionUrl,
@@ -79,6 +79,12 @@ export interface SendRequest {
   readonly active?: () => boolean;
   /** Retains outstanding envelopes for replay without recording a terminal drop. */
   readonly retain?: () => boolean;
+  /** Optional asynchronous retention for the npm offline channel. */
+  readonly retainOffline?: () => boolean | Promise<boolean>;
+  readonly onPermanentErrors?: (count: number) => void;
+  readonly onRetryAfter?: (retryAt: number) => void;
+  /** One replay attempt, with server throttling checked before dispatch. */
+  readonly offlineReplay?: boolean;
 }
 
 export interface SenderResult {
@@ -159,11 +165,13 @@ export class Sender {
     let retryCodes: string | readonly string[] = "CLIENT_EXCEPTION";
     const onBodyError = (statusCode: number): void => {
       if (!isRetriable(statusCode)) {
-        this.#countItems(currentRequest, { transport: "fetch", statusCode, result: "" });
+        void this.#countItems(currentRequest, { transport: "fetch", statusCode, result: "" });
         pending = undefined;
       }
     };
     try {
+      if (OFFLINE_DELIVERY_ENABLED && request.offlineReplay && this.#throttleDeadline > Date.now())
+        throw new Error("Azure Monitor replay is throttled.");
       if (this.#maxPayloadSize !== undefined && request.body.byteLength > this.#maxPayloadSize) {
         throw new RangeError(
           `Payload size ${request.body.byteLength} exceeds the ${this.#maxPayloadSize} byte limit.`,
@@ -175,7 +183,8 @@ export class Sender {
           reportPartial(request, result, result.response);
         }
         this.#rememberThrottleDeadline(result);
-        this.#countItems(request, result);
+        const retention = this.#countItems(request, result);
+        if (OFFLINE_DELIVERY_ENABLED && retention) await retention;
         return result;
       }
 
@@ -221,7 +230,7 @@ export class Sender {
         }
 
         if (result.transport === "beacon") {
-          this.#countItems(currentRequest, result);
+          void this.#countItems(currentRequest, result);
           return result;
         }
 
@@ -232,9 +241,12 @@ export class Sender {
             (error) => !isRetriable(error.statusCode) && !isSamplingRejection(error),
           ),
         );
+        if (OFFLINE_DELIVERY_ENABLED && permanentErrors.length)
+          request.onPermanentErrors?.(permanentErrors.length);
         const retryRequest = reportPartial(currentRequest, result, response);
         const willRetry = !!retryRequest && attempt < MAX_SEND_ATTEMPTS;
-        this.#countItems(currentRequest, result, willRetry);
+        const retention = this.#countItems(currentRequest, result, willRetry);
+        if (OFFLINE_DELIVERY_ENABLED && retention) await retention;
         pending = willRetry ? retryRequest.envelopes : undefined;
         this.#rememberThrottleDeadline(result);
         if (!retryRequest || attempt >= MAX_SEND_ATTEMPTS) {
@@ -255,21 +267,33 @@ export class Sender {
         }
       }
     } catch (error) {
-      this.#dropItems(request, pending, retryCodes, true);
+      if (OFFLINE_DELIVERY_ENABLED && this.#throttleDeadline > Date.now())
+        request.onRetryAfter?.(this.#throttleDeadline);
+      const retention = this.#dropItems(request, pending, retryCodes, true);
+      if (OFFLINE_DELIVERY_ENABLED && retention) await retention;
       throw error;
     }
   }
 
-  #countItems(request: SendRequest, result: SenderResultType, willRetry = false): void {
-    if (!CUSTOMER_SDK_STATS_ENABLED) return;
+  #countItems(
+    request: SendRequest,
+    result: SenderResultType,
+    willRetry = false,
+  ): void | Promise<void> {
+    if (!OFFLINE_DELIVERY_ENABLED && !CUSTOMER_SDK_STATS_ENABLED) return;
     const stats = this.#itemStats;
     const envelopes = request.envelopes;
-    if (!stats || !envelopes || request.active?.() === false) return;
+    if (
+      !(OFFLINE_DELIVERY_ENABLED && request.retainOffline) &&
+      (!CUSTOMER_SDK_STATS_ENABLED || !stats)
+    )
+      return;
+    if (!envelopes || request.active?.() === false) return;
     if (
       result.transport === "beacon" ||
       (result.statusCode >= 200 && result.statusCode < 300 && result.statusCode !== 206)
     ) {
-      stats.countEnvelopes("Success", envelopes);
+      if (CUSTOMER_SDK_STATS_ENABLED) stats?.countEnvelopes("Success", envelopes);
       return;
     }
     if (result.statusCode === 206) {
@@ -278,6 +302,7 @@ export class Sender {
         const errors = new Map(response.errors.map((error) => [error.index, error]));
         for (const [index, envelope] of envelopes.entries()) {
           const error = errors.get(index);
+          if (!CUSTOMER_SDK_STATS_ENABLED || !stats) break;
           if (!error) stats.countEnvelopes("Success", [envelope]);
           else if (isSamplingRejection(error) || !isRetriable(error.statusCode)) {
             stats.countEnvelopes("Dropped", [envelope], String(error.statusCode));
@@ -285,7 +310,7 @@ export class Sender {
         }
         if (!willRetry) {
           const deferred = retriableErrors(response.errors);
-          this.#dropItems(
+          return this.#dropItems(
             request,
             deferred.map((error) => envelopes[error.index]),
             deferred.map((error) => String(error.statusCode)),
@@ -296,7 +321,7 @@ export class Sender {
       }
     }
     if (!willRetry)
-      this.#dropItems(
+      return this.#dropItems(
         request,
         envelopes,
         String(result.statusCode),
@@ -309,7 +334,14 @@ export class Sender {
     envelopes: readonly AzureMonitorEnvelope[] | undefined,
     codes: string | readonly string[],
     retain: boolean,
-  ): void {
+  ): void | Promise<void> {
+    if (OFFLINE_DELIVERY_ENABLED && retain && request.retainOffline) {
+      if (!envelopes?.length || request.active?.() === false) return;
+      return Promise.resolve(request.retainOffline()).then((saved) => {
+        if (!saved && CUSTOMER_SDK_STATS_ENABLED)
+          this.#itemStats?.countEnvelopes("Dropped", envelopes, codes);
+      });
+    }
     if (
       !CUSTOMER_SDK_STATS_ENABLED ||
       !this.#itemStats ||
@@ -457,6 +489,8 @@ export class Sender {
 
       request.onResponse?.(response.status);
       const retryAfterMs = parseRetryAfterHeader(response.headers.get("retry-after"));
+      if (OFFLINE_DELIVERY_ENABLED && retryAfterMs !== undefined && isRetriable(response.status))
+        request.onRetryAfter?.(Date.now() + retryAfterMs);
       let result: string;
       try {
         const body = response.text();
