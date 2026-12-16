@@ -338,7 +338,7 @@ export class Sender {
     if (OFFLINE_DELIVERY_ENABLED && retain && request.retainOffline) {
       if (!envelopes?.length || request.active?.() === false) return;
       return Promise.resolve(request.retainOffline()).then((saved) => {
-        if (!saved && CUSTOMER_SDK_STATS_ENABLED)
+        if (!saved && CUSTOMER_SDK_STATS_ENABLED && request.active?.() !== false)
           this.#itemStats?.countEnvelopes("Dropped", envelopes, codes);
       });
     }
@@ -489,8 +489,11 @@ export class Sender {
 
       request.onResponse?.(response.status);
       const retryAfterMs = parseRetryAfterHeader(response.headers.get("retry-after"));
-      if (OFFLINE_DELIVERY_ENABLED && retryAfterMs !== undefined && isRetriable(response.status))
+      if (OFFLINE_DELIVERY_ENABLED && retryAfterMs !== undefined && isRetriable(response.status)) {
+        if (request.offlineReplay) this.#rememberThrottleDelay(retryAfterMs);
         request.onRetryAfter?.(Date.now() + retryAfterMs);
+      }
+      request.onRetryAfter?.(Date.now() + retryAfterMs);
       let result: string;
       try {
         const body = response.text();
