@@ -170,8 +170,10 @@ export class Sender {
       }
     };
     try {
-      if (OFFLINE_DELIVERY_ENABLED && request.offlineReplay && this.#throttleDeadline > Date.now())
-        throw new Error("Azure Monitor replay is throttled.");
+      if (OFFLINE_DELIVERY_ENABLED) {
+        if (request.offlineReplay && this.#throttleDeadline > Date.now())
+          throw new Error("Azure Monitor replay is throttled.");
+      }
       if (this.#maxPayloadSize !== undefined && request.body.byteLength > this.#maxPayloadSize) {
         throw new RangeError(
           `Payload size ${request.body.byteLength} exceeds the ${this.#maxPayloadSize} byte limit.`,
@@ -493,7 +495,6 @@ export class Sender {
         if (request.offlineReplay) this.#rememberThrottleDelay(retryAfterMs);
         request.onRetryAfter?.(Date.now() + retryAfterMs);
       }
-      request.onRetryAfter?.(Date.now() + retryAfterMs);
       let result: string;
       try {
         const body = response.text();

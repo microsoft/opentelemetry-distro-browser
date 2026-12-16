@@ -436,7 +436,11 @@ test("browser bundles exclude offline delivery and storage", async () => {
   for (const file of files.filter((name) => name.endsWith(".js"))) {
     const code = await readFile(new URL(`dist/browser/${file}`, root), "utf8");
     const map = await readFile(new URL(`dist/browser/${file}.map`, root), "utf8");
-    assert.doesNotMatch(code, /opentelemetry-offline\||retainOffline/, file);
+    assert.doesNotMatch(
+      code,
+      /opentelemetry-offline\||retainOffline|onRetryAfter|offlineReplay/,
+      file,
+    );
     assert.doesNotMatch(map, /\/(?:offlineDelivery|offlineStore)\.ts"/, file);
   }
 });
