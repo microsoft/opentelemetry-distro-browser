@@ -169,12 +169,15 @@ the original array or calling `updateCfg` does not update them. Header names are
 and the last duplicate wins. The SDK controls `Content-Type` and `Content-Encoding`, so custom
 values for those headers are ignored. Invalid header syntax fails destination initialization.
 
-As in Application Insights JS, headers are excluded for these exact URLs, case-insensitively:
+As in Application Insights JS, `customHeaders` are not added to these exact URLs, case-insensitively:
 `https://dc.services.visualstudio.com/v2/track`,
 `https://breeze.aimon.applicationinsights.io/v2/track` and
 `https://dc-int.services.visualstudio.com/v2/track`. This exclusion is not a blanket restriction
 on regional Azure Monitor endpoints. The SDK checks the URL when starting each request; redirects
 within a Fetch request follow the browser's normal header-forwarding rules.
+
+This header policy is separate from dependency auto-collection. The sender wraps its own Fetch
+calls in OpenTelemetry tracing suppression for every destination, including regional endpoints.
 
 Custom headers apply to normal and keepalive Fetch requests, including retries. Browser restrictions
 still apply, and cross-origin endpoints must allow the headers in their CORS preflight response.
