@@ -146,7 +146,15 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
     AzureMonitorOptions<string | Promise<string>> | undefined
   >();
   expectTypeOf<keyof AzureMonitorOptions>().toEqualTypeOf<
-    "connectionString" | "disableBeacon" | "sdkStats" | "initTimeOut" | "initInMemoMaxSize"
+    | "connectionString"
+    | "customHeaders"
+    | "disableBeacon"
+    | "sdkStats"
+    | "initTimeOut"
+    | "initInMemoMaxSize"
+  >();
+  expectTypeOf<AzureMonitorOptions["customHeaders"]>().toEqualTypeOf<
+    readonly { readonly header: string; readonly value: string }[] | undefined
   >();
   expectTypeOf<Pick<AzureMonitorOptions, "disableBeacon">>().toEqualTypeOf<{
     readonly disableBeacon?: boolean;

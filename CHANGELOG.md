@@ -58,6 +58,9 @@ All notable changes to this package are documented in this file.
   to `INFO` and `NONE`. Explicit diagnostic processors stay isolated from application telemetry;
   the first initialization selects settings and the last handle shuts down diagnostic export for
   the rest of the page. The loader accepts only `diagnostics.consoleLogLevel`.
+- Add startup-only `azureMonitor.customHeaders` for Azure Monitor ingestion requests from the
+  distribution and standalone exporters. Preserve Application Insights JS legacy-endpoint
+  exclusions; Beacon fallback does not carry custom headers.
 - Continue server-provided W3C trace context from HTML meta tags or navigation `Server-Timing`
   for initial page telemetry, with a `pageView.useServerTraceContext` opt-out. SPA routes retain
   independent traces.

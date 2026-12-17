@@ -155,11 +155,15 @@ describe("AzureMonitorSpanExporter", () => {
   it("maps spans, posts Breeze envelopes, and reports success", async () => {
     const ingestion = createMockIngestionEndpoint();
     vi.stubGlobal("fetch", ingestion.fetch);
-    const exporter = new AzureMonitorSpanExporter({ connectionString: ingestion.connectionString });
+    const exporter = new AzureMonitorSpanExporter({
+      connectionString: ingestion.connectionString,
+      customHeaders: Object.freeze([Object.freeze({ header: "X-Route", value: "spans" })]),
+    });
     try {
       await expect(exportSpan(exporter)).resolves.toEqual({ code: ExportResultCode.SUCCESS });
       expect(ingestion.fetch).toHaveBeenCalledOnce();
       expect(ingestion.requests[0].request.url).toBe(ingestion.senderOptions.endpoint);
+      expect(ingestion.requests[0].request.headers.get("x-route")).toBe("spans");
       expect(ingestion.requests[0].envelopes).toEqual([
         expect.objectContaining({
           name: "Microsoft.ApplicationInsights.RemoteDependency",

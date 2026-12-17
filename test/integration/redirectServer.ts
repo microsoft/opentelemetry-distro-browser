@@ -15,6 +15,7 @@ declare module "vitest" {
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const ingestedEnvelopes = new Map<string, unknown[]>();
   const ingestedReferrers = new Map<string, string[]>();
+  const ingestedHeaders = new Map<string, string[]>();
   const throttledRuns = new Set<string>();
   // Browser projects share this server; keep each test run's request counts independent.
   const requestCounts = new Map<string, { redirectRequests: number; finalRequests: number }>();
@@ -86,6 +87,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
           ...(ingestedReferrers.get(runId) ?? []),
           request.headers.referer ?? "",
         ]);
+        ingestedHeaders.set(runId, [
+          ...(ingestedHeaders.get(runId) ?? []),
+          String(request.headers["x-test-context"] ?? ""),
+        ]);
         if (
           envelopes.some(
             (envelope) =>
@@ -121,9 +126,11 @@ export default async function setup(project: TestProject): Promise<() => Promise
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify(
-          request.url.startsWith("/captured-referrers")
-            ? (ingestedReferrers.get(runId) ?? [])
-            : (ingestedEnvelopes.get(runId) ?? []),
+          request.url.startsWith("/captured-headers")
+            ? (ingestedHeaders.get(runId) ?? [])
+            : request.url.startsWith("/captured-referrers")
+              ? (ingestedReferrers.get(runId) ?? [])
+              : (ingestedEnvelopes.get(runId) ?? []),
         ),
       );
       return;

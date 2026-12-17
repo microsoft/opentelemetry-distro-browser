@@ -23,9 +23,9 @@ export const entryPointBudgets = {
     brotliBytes: 5 * 1024,
   },
   ".": {
-    rawBytes: 180 * 1024,
-    gzipBytes: 56.5 * 1024,
-    brotliBytes: 49.5 * 1024,
+    rawBytes: 180.5 * 1024,
+    gzipBytes: 56.75 * 1024,
+    brotliBytes: 49.75 * 1024,
   },
   "./instrumentations": {
     rawBytes: 84.25 * 1024,
@@ -43,7 +43,7 @@ export const entryPointBudgets = {
 
 // CDN bundles inline supported instrumentations but exclude npm-only Click Analytics.
 const sdkBrowserBundleBudget = {
-  rawBytes: 212 * 1024,
+  rawBytes: 212.5 * 1024,
   gzipBytes: 68 * 1024,
   brotliBytes: 59.25 * 1024,
 };

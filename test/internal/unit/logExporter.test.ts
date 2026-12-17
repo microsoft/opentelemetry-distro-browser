@@ -70,6 +70,7 @@ describe("AzureMonitorLogRecordExporter", () => {
     vi.stubGlobal("fetch", ingestion.fetch);
     const exporter = new AzureMonitorLogRecordExporter({
       connectionString: ingestion.connectionString,
+      customHeaders: [{ header: "X-Route", value: "logs" }],
     });
 
     try {
@@ -79,6 +80,7 @@ describe("AzureMonitorLogRecordExporter", () => {
       await exporter.forceFlush();
       expect(result).toEqual({ code: ExportResultCode.SUCCESS });
       expect(ingestion.fetch).toHaveBeenCalledOnce();
+      expect(ingestion.requests[0].request.headers.get("x-route")).toBe("logs");
       expect(ingestion.requests[0].envelopes[0]).toMatchObject({
         data: { baseType: "MessageData", baseData: { message: "checkout completed" } },
       });

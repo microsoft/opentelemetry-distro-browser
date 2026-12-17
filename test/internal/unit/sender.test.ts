@@ -13,6 +13,133 @@ afterEach(() => {
 });
 
 describe("Sender", () => {
+  it.each([false, true])(
+    "captures custom headers for normal and unload Fetch (unloading: %s)",
+    async (unloading) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const customHeaders = [
+        { header: "X-Telemetry-Route", value: "first" },
+        { header: "x-telemetry-route", value: "captured" },
+        { header: "Content-TYPE", value: "text/plain" },
+        { header: "CONTENT-Encoding", value: "br" },
+      ];
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        customHeaders,
+      });
+      customHeaders[1].value = "changed";
+      customHeaders.push({ header: "X-Late", value: "not captured" });
+      try {
+        await sender.send({ body: new Uint8Array(), contentType: "application/json", unloading });
+        expect(fetch.mock.calls[0][1]).toMatchObject({
+          headers: { "content-type": "application/json", "x-telemetry-route": "captured" },
+          keepalive: unloading,
+        });
+        expect(Object.keys(fetch.mock.calls[0][1]?.headers ?? {})).toHaveLength(2);
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ["https://dc.services.visualstudio.com/v2/track", false],
+    ["HTTPS://DC.SERVICES.VISUALSTUDIO.COM/v2/track", false],
+    ["https://breeze.aimon.applicationinsights.io/v2/track", false],
+    ["https://dc-int.services.visualstudio.com/v2/track", false],
+    ["https://eastus-8.in.applicationinsights.azure.com/v2/track", true],
+    ["https://dc.services.visualstudio.com/v2.1/track", true],
+    ["https://example.test/v2/track", true],
+  ])("matches AIJS custom-header exclusions for %s", async (endpoint, included) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+    const sender = new Sender({
+      endpoint,
+      fetch,
+      customHeaders: [{ header: "X-Telemetry-Route", value: "web" }],
+    });
+    try {
+      await sender.send({ body: new Uint8Array(), contentType: "application/json" });
+      expect(new Headers(fetch.mock.calls[0][1]?.headers).get("x-telemetry-route")).toBe(
+        included ? "web" : null,
+      );
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it.each([
+    { header: "bad name", value: "web" },
+    { header: "X-Route", value: "web\r\nX-Other: value" },
+    { header: 42, value: "web" },
+    { header: "X-Route", value: 42 },
+  ])("rejects malformed custom headers before sending: %j", (header) => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    expect(
+      () =>
+        new Sender({
+          endpoint: "https://example.test/v2/track",
+          fetch,
+          customHeaders: [header] as { header: string; value: string }[],
+        }),
+    ).toThrow(TypeError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps gzip metadata SDK-owned while including custom headers", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+    const sender = new Sender({
+      endpoint: "https://eastus-8.in.applicationinsights.azure.com/v2/track",
+      fetch,
+      customHeaders: [
+        { header: "X-Route", value: "web" },
+        { header: "Content-Encoding", value: "br" },
+      ],
+    });
+    const body = new TextEncoder().encode("telemetry");
+    try {
+      await sender.send({ body, contentType: "application/json" });
+      expect(fetch.mock.calls[0][1]?.headers).toEqual({
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "x-route": "web",
+      });
+      await expect(
+        decompress(fetch.mock.calls[0][1]?.body as Uint8Array<ArrayBuffer>),
+      ).resolves.toEqual(body);
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it("keeps custom headers on Fetch but does not change Beacon fallback", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("unloading"));
+    const sendBeacon = vi.fn<typeof navigator.sendBeacon>().mockReturnValue(true);
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      fetch,
+      sendBeacon,
+      customHeaders: [{ header: "X-Route", value: "web" }],
+    });
+    try {
+      await expect(
+        sender.send({
+          body: new Uint8Array(),
+          contentType: "application/json",
+          unloading: true,
+        }),
+      ).resolves.toEqual({ transport: "beacon" });
+      expect(new Headers(fetch.mock.calls[0][1]?.headers).get("x-route")).toBe("web");
+      expect(sendBeacon).toHaveBeenCalledExactlyOnceWith(
+        "https://example.test/v2/track",
+        expect.any(Blob),
+      );
+      expect(sendBeacon.mock.calls[0][1]).toMatchObject({ type: "text/plain;charset=utf-8" });
+    } finally {
+      sender.dispose();
+    }
+  });
+
   it.each([536, 537, 3000])(
     "keeps the application unload allowance when a %i-byte stats report starts first",
     async (size) => {
@@ -991,6 +1118,7 @@ describe("Sender", () => {
       fetch,
       delay,
       random: () => 0.5,
+      customHeaders: [{ header: "X-Route", value: "retry" }],
     });
 
     await expect(
@@ -998,6 +1126,10 @@ describe("Sender", () => {
     ).resolves.toMatchObject({ statusCode: 200 });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(delay).toHaveBeenCalledWith(750);
+    expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-route"))).toEqual([
+      "retry",
+      "retry",
+    ]);
   });
 
   it("retries a browser transport failure", async () => {

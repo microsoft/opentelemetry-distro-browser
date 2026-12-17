@@ -223,6 +223,48 @@ function churnIngestionUrls(): void {
     rememberSdkIngestionUrl(`https://history.example.test/track?request=${index}`);
 }
 
+it("releases stats ownership when custom-header validation fails", async () => {
+  const endpoint = `https://invalid-headers-${crypto.randomUUID()}.example.test`;
+  expect(
+    () =>
+      new AzureMonitorExportClient({
+        connectionString: `InstrumentationKey=${TEST_INSTRUMENTATION_KEY};IngestionEndpoint=${endpoint}`,
+        sdkStats: { enabled: true },
+        customHeaders: [{ header: "invalid name", value: "web" }],
+      }),
+  ).toThrow(TypeError);
+  await vi.waitFor(() => {
+    churnIngestionUrls();
+    expect(isSdkIngestionUrl(`${endpoint}/v2/track`)).toBe(false);
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("isolates exporter headers without forwarding them to SDK Stats", async () => {
+  const first = createClient({
+    connectionString,
+    sdkStats: { enabled: true },
+    customHeaders: [{ header: "X-Route", value: "first" }],
+  });
+  const second = createClient({
+    connectionString,
+    sdkStats: { enabled: true },
+    customHeaders: [{ header: "X-Route", value: "second" }],
+  });
+  for (const client of [first, second]) {
+    await new Promise<void>((resolve) => client.export(request().envelopes, () => resolve()));
+  }
+  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-route"))).toEqual([
+    "first",
+    "second",
+  ]);
+  await Promise.all([first.forceFlush(), second.forceFlush()]);
+  expect(reports).toHaveLength(2);
+  for (const [, init] of fetch.mock.calls.slice(2)) {
+    expect(new Headers(init?.headers).has("x-route")).toBe(false);
+  }
+});
+
 it.each([undefined, {}, { enabled: false }])(
   "allocates no reporter without explicit opt-in: %j",
   (options) => {

@@ -45,6 +45,7 @@ const trustedIngestionHostSuffixGroups = [
 
 export interface SenderOptions {
   readonly endpoint: string;
+  readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
   readonly fetch?: typeof globalThis.fetch;
   readonly sendBeacon?: typeof globalThis.navigator.sendBeacon;
   readonly disableBeacon?: boolean | (() => boolean);
@@ -98,6 +99,7 @@ export type SenderResultType = SenderResult | BeaconSenderResult;
 export class Sender {
   #endpoint: string;
   #compress: boolean;
+  readonly #headers: Record<string, string>;
   readonly #fetch: typeof globalThis.fetch;
   readonly #sendBeacon: typeof globalThis.navigator.sendBeacon | undefined;
   readonly #disableBeacon: boolean | (() => boolean);
@@ -112,6 +114,16 @@ export class Sender {
   public constructor(options: SenderOptions) {
     this.#endpoint = options.endpoint;
     this.#compress = isTrustedIngestionEndpoint(options.endpoint);
+    const headers = new Headers();
+    for (const { header, value } of options.customHeaders ?? []) {
+      if (typeof header !== "string" || typeof value !== "string") {
+        throw new TypeError("Custom header names and values must be strings.");
+      }
+      headers.set(header, value);
+    }
+    headers.delete("content-type");
+    headers.delete("content-encoding");
+    this.#headers = Object.fromEntries(headers);
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#sendBeacon =
       options.sendBeacon ?? globalThis.navigator?.sendBeacon?.bind(globalThis.navigator);
@@ -388,6 +400,14 @@ export class Sender {
               const pending = this.#fetch(endpoint, {
                 method: "POST",
                 headers: {
+                  // Match AIJS's exact legacy exclusions, not the broader gzip host allowlist.
+                  ...([
+                    "https://dc.services.visualstudio.com/v2/track",
+                    "https://breeze.aimon.applicationinsights.io/v2/track",
+                    "https://dc-int.services.visualstudio.com/v2/track",
+                  ].includes(endpoint.toLowerCase())
+                    ? {}
+                    : this.#headers),
                   "content-type": request.contentType,
                   ...(payload === undefined ? {} : { "content-encoding": "gzip" }),
                 },

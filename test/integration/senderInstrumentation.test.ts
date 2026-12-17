@@ -62,6 +62,7 @@ describe.each(["index.js", "index.min.js"])("export instrumentation through %s",
           connectionString:
             `InstrumentationKey=${TEST_INSTRUMENTATION_KEY};` +
             `IngestionEndpoint=${ingestionEndpoint}`,
+          customHeaders: [{ header: "X-Test-Context", value: runId }],
         },
         instrumentations: [instrumentation],
         pageView: pageViewsEnabled
@@ -85,6 +86,10 @@ describe.each(["index.js", "index.min.js"])("export instrumentation through %s",
       const captured: AzureMonitorEnvelope[] = await nativeFetch(
         `${new URL(ingestionEndpoint).origin}/captured?runId=${runId}`,
       ).then((response) => response.json());
+      const headers = await nativeFetch(
+        `${new URL(ingestionEndpoint).origin}/captured-headers?runId=${runId}`,
+      ).then((response) => response.json());
+      expect(headers).toEqual(Array(pageViewsEnabled ? 2 : 1).fill(runId));
       expect(captured).toHaveLength(pageViewsEnabled ? 3 : 1);
       expect(
         captured.filter((envelope) => envelope.data.baseType === "RemoteDependencyData"),
