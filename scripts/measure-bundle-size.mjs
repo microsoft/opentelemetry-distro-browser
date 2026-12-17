@@ -48,9 +48,9 @@ const sdkBrowserBundleBudget = {
   brotliBytes: 59.25 * 1024,
 };
 const instrumentationsBrowserBundleBudget = {
-   rawBytes: 64.75 * 1024,
-   gzipBytes: 20 * 1024,
-   brotliBytes: 18 * 1024,
+  rawBytes: 64.75 * 1024,
+  gzipBytes: 20 * 1024,
+  brotliBytes: 18 * 1024,
  };
 
 /**
