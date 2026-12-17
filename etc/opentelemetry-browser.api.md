@@ -44,6 +44,10 @@ export class AzureMonitorLogRecordExporter implements LogRecordExporter {
 // @public
 export interface AzureMonitorOptions<TConnectionString extends string | Promise<string> = string> {
     readonly connectionString: TConnectionString;
+    readonly customHeaders?: readonly {
+        readonly header: string;
+        readonly value: string;
+    }[];
     readonly disableBeacon?: boolean;
     readonly initInMemoMaxSize?: number;
     readonly initTimeOut?: number;

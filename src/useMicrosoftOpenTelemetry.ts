@@ -199,6 +199,12 @@ export async function useMicrosoftOpenTelemetry(
         sdkStats,
       }
     : undefined;
+  if (azureMonitor?.customHeaders !== undefined) {
+    azureMonitor.customHeaders = azureMonitor.customHeaders.map(({ header, value }) => ({
+      header,
+      value,
+    }));
+  }
   const samplingPercentage = options.samplingPercentage;
   const configuration = createRuntimeConfiguration(
     {

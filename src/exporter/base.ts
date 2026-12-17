@@ -55,6 +55,12 @@ export interface AzureMonitorOptions<TConnectionString extends string | Promise<
   /** Maximum spans and logs buffered together while waiting. Defaults to 100; zero drops all. */
   readonly initInMemoMaxSize?: number;
   /**
+   * Startup-only ingestion headers, captured by value. Duplicate names use the last value.
+   * Ignored for the three legacy Application Insights ingestion URLs and by `sendBeacon`.
+   * `Content-Type` and `Content-Encoding` remain SDK-owned. Browser header and CORS rules apply.
+   */
+  readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
+  /**
    * Disables `sendBeacon` fallback when a keepalive request cannot be queued during page unload.
    * This can prevent pending telemetry from being delivered when the page closes.
    */
@@ -87,12 +93,19 @@ export class AzureMonitorExportClient {
     );
     const statsConfiguration = getInternalSdkStatsConfiguration(ingestionEndpoint);
     this.#stats = createInternalSdkStats(statsConfiguration, instrumentationKey, ingestionEndpoint);
-    this.#sender = new Sender({
-      endpoint: `${ingestionEndpoint}/v2/track`,
-      disableBeacon: unloadBeaconPolicies.get(options) ?? options.disableBeacon,
-      stats: this.#stats,
-      itemStats: this.itemStats,
-    });
+    try {
+      this.#sender = new Sender({
+        endpoint: `${ingestionEndpoint}/v2/track`,
+        customHeaders: options.customHeaders,
+        disableBeacon: unloadBeaconPolicies.get(options) ?? options.disableBeacon,
+        stats: this.#stats,
+        itemStats: this.itemStats,
+      });
+    } catch (error) {
+      void this.itemStats?.shutdown();
+      void this.#stats.shutdown();
+      throw error;
+    }
     // Unsent telemetry is mirrored in sessionStorage unless `storage.enabled` is false; leftovers
     // from the previous page load in this tab go out before any new telemetry. Storage failures
     // only log a warning.

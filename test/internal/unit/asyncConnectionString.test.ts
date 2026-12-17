@@ -78,13 +78,17 @@ async function start(options: MicrosoftOpenTelemetryBrowserOptions) {
 it("returns before resolution and bounds traces and logs together before batching", async () => {
   installFakeClock();
   const pending = deferred();
+  const customHeaders = [{ header: "X-Route", value: "captured" }];
   const customSpan = { onStart() {}, onEnd: vi.fn(), async forceFlush() {}, async shutdown() {} };
   const customLog = { onEmit: vi.fn(), async forceFlush() {}, async shutdown() {} };
-  const result = await start({
-    azureMonitor: { connectionString: pending.promise, initInMemoMaxSize: 2 },
+  const starting = start({
+    azureMonitor: { connectionString: pending.promise, initInMemoMaxSize: 2, customHeaders },
     spanProcessors: [customSpan],
     logRecordProcessors: [customLog],
   });
+  customHeaders[0].value = "changed during initialization";
+  const result = await starting;
+  customHeaders.push({ header: "X-Late", value: "not captured" });
   const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
   trace.getTracer("startup").startSpan("retained span").end();
   logs.getLogger("startup").emit({ body: "retained log" });
@@ -107,6 +111,10 @@ it("returns before resolution and bounds traces and logs together before batchin
   logs.getLogger("startup").emit({ body: "after resolution" });
   await result.handle.forceFlush();
   expect(await result.envelopes()).toHaveLength(3);
+  for (const [, init] of result.fetch.mock.calls) {
+    expect(new Headers(init?.headers).get("x-route")).toBe("captured");
+    expect(new Headers(init?.headers).has("x-late")).toBe(false);
+  }
 });
 
 it.each(["timeout", "rejected", "invalid"] as const)(

@@ -160,6 +160,29 @@ string fails startup.
 Connection strings identify a destination and do not grant read access to the resource. They are
 public browser configuration, not secrets. Built-in Entra ID token authentication is not supported.
 
+#### Custom ingestion headers
+
+Set `azureMonitor.customHeaders: [{ header: "X-Telemetry-Route", value: "web" }]` to add headers
+to trace and log ingestion requests. The same option works on standalone Azure Monitor exporters.
+Headers are captured at startup, including while a connection string promise is pending; changing
+the original array or calling `updateCfg` does not update them. Header names are case-insensitive
+and the last duplicate wins. The SDK controls `Content-Type` and `Content-Encoding`, so custom
+values for those headers are ignored. Invalid header syntax fails destination initialization.
+
+As in Application Insights JS, headers are excluded for these exact URLs, case-insensitively:
+`https://dc.services.visualstudio.com/v2/track`,
+`https://breeze.aimon.applicationinsights.io/v2/track` and
+`https://dc-int.services.visualstudio.com/v2/track`. This exclusion is not a blanket restriction
+on regional Azure Monitor endpoints. The SDK checks the URL when starting each request; redirects
+within a Fetch request follow the browser's normal header-forwarding rules.
+
+Custom headers apply to normal and keepalive Fetch requests, including retries. Browser restrictions
+still apply, and cross-origin endpoints must allow the headers in their CORS preflight response.
+`sendBeacon` cannot carry custom headers. If your endpoint requires them, set
+`azureMonitor.disableBeacon: true`; unload delivery can then fail when keepalive Fetch is unavailable.
+Headers do not apply to the separate SDK Stats reports or generated-loader failure reports, and the
+generated loader does not yet expose this option. Do not put secrets in browser configuration.
+
 Unsent Azure Monitor telemetry is buffered in `sessionStorage` and sent first by the next page load
 in the same tab. The buffer covers telemetry that is in flight when the page goes away, does not
 fit the unload beacon, or fails with a retriable error; after a partial response only the
