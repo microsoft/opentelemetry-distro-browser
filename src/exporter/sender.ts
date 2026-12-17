@@ -247,10 +247,10 @@ export class Sender {
           request.onPermanentErrors?.(permanentErrors.length);
         const retryRequest = reportPartial(currentRequest, result, response);
         const willRetry = !!retryRequest && attempt < MAX_SEND_ATTEMPTS;
+        this.#rememberThrottleDeadline(result);
         const retention = this.#countItems(currentRequest, result, willRetry);
         if (OFFLINE_DELIVERY_ENABLED && retention) await retention;
         pending = willRetry ? retryRequest.envelopes : undefined;
-        this.#rememberThrottleDeadline(result);
         if (!retryRequest || attempt >= MAX_SEND_ATTEMPTS) {
           return permanentErrors.length === 0 ? result : { ...result, permanentErrors };
         }

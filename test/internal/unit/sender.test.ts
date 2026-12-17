@@ -1639,6 +1639,38 @@ describe("Sender", () => {
     expect(delay).not.toHaveBeenCalled();
   });
 
+  it("throttles concurrent sends while offline retention is pending", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response("invalid response", { status: 206, headers: { "retry-after": "60" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const sender = new Sender({ endpoint: "https://example.test/v2.1/track", fetch });
+    const envelopes = [createEnvelope("first")];
+    const request = {
+      body: new TextEncoder().encode(JSON.stringify(envelopes)),
+      contentType: "application/json",
+      envelopes,
+    };
+    let concurrent: PromiseSettledResult<unknown> | undefined;
+    await expect(
+      sender.send({
+        ...request,
+        retainOffline: async () => {
+          [concurrent] = await Promise.allSettled([sender.send(request)]);
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ statusCode: 206 });
+
+    expect(concurrent).toMatchObject({
+      status: "rejected",
+      reason: expect.objectContaining({ message: expect.stringContaining("retry-wait budget") }),
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("stops after the maximum retry count", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
