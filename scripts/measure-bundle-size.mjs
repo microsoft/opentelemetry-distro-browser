@@ -47,6 +47,11 @@ const sdkBrowserBundleBudget = {
   gzipBytes: 68 * 1024,
   brotliBytes: 59.25 * 1024,
 };
+const instrumentationsBrowserBundleBudget = {
+   rawBytes: 64.75 * 1024,
+   gzipBytes: 20 * 1024,
+   brotliBytes: 18 * 1024,
+ };
 
 /**
  * Blocking budgets for the minified self-contained browser bundles emitted by `npm run build`,
