@@ -78,6 +78,19 @@ afterEach(async () => {
 });
 
 describe("offline batch storage", () => {
+  it("does not write after a pending IndexedDB open is canceled", async () => {
+    const database = await openDatabase();
+    const controller = new AbortController();
+    const store = new OfflineStore(namespace, { enabled: true, ...indexedDb }, controller.signal);
+    const open = vi.spyOn(factory, "open");
+    const pending = store.add("canceled batch");
+    expect(open).toHaveBeenCalledOnce();
+    controller.abort();
+    database.close();
+    await expect(pending).resolves.toBeUndefined();
+    expect(await createStore(indexedDb).read()).toEqual([]);
+  });
+
   it("does not access any provider without explicit consent", async () => {
     const open = vi.spyOn(factory, "open");
     const get = vi.spyOn(local, "getItem");

@@ -10,8 +10,8 @@ import {
 } from "@opentelemetry/sdk-trace";
 import { AzureMonitorSamplingLogRecordProcessor } from "../samplingLogRecordProcessor.js";
 import { StartupQueue } from "../shared/startupQueue.js";
-import { CUSTOMER_SDK_STATS_ENABLED } from "../shared/buildFeatures.js";
-import { unloadBeaconPolicies, type AzureMonitorOptions } from "./base.js";
+import { CUSTOMER_SDK_STATS_ENABLED, OFFLINE_DELIVERY_ENABLED } from "../shared/buildFeatures.js";
+import { offlinePolicies, unloadBeaconPolicies, type AzureMonitorOptions } from "./base.js";
 import { AzureMonitorLogRecordExporter } from "./log.js";
 import { AzureMonitorSpanExporter } from "./trace.js";
 import { sessionBufferStorage } from "./sessionBuffer.js";
@@ -40,6 +40,10 @@ export function createAzureMonitorProcessors(
     const storage = sessionBufferStorage.get(options);
     if (storage !== undefined) {
       sessionBufferStorage.set(resolved, storage);
+    }
+    if (OFFLINE_DELIVERY_ENABLED) {
+      const offline = offlinePolicies.get(options);
+      if (offline) offlinePolicies.set(resolved, offline);
     }
     if (tracesEnabled) {
       const exporter = new AzureMonitorSpanExporter(resolved);
