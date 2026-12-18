@@ -35,6 +35,10 @@ export function createOfflineDelivery(
   return undefined;
 }
 
+// Best-effort cleanup across clients using this SDK copy, not across tabs or reloads.
+const acknowledgedBatches = new Set<string>();
+const MAX_ACKNOWLEDGED_BATCHES = 1_024;
+
 class OfflineDelivery implements OfflinePolicy {
   readonly #store: OfflineStore;
   readonly #recovery: OfflineStore[];
@@ -180,7 +184,10 @@ class OfflineDelivery implements OfflinePolicy {
         ).flat();
         const entry = entries
           .filter(
-            ({ batch }) => now - batch.createdAt >= this.#lifetime || (batch.retryAt ?? 0) <= now,
+            ({ batch }) =>
+              acknowledgedBatches.has(this.#acknowledgementKey(batch.id)) ||
+              now - batch.createdAt >= this.#lifetime ||
+              (batch.retryAt ?? 0) <= now,
           )
           .sort((a, b) => a.batch.createdAt - b.batch.createdAt)[0];
         if (this.#stop.signal.aborted) return true;
@@ -195,17 +202,27 @@ class OfflineDelivery implements OfflinePolicy {
           return Math.max(1, next - now);
         }
         const { batch, store } = entry;
-        const envelopes = decode(batch.body, this.destination.instrumentationKey);
-        const expired = now - batch.createdAt >= this.#lifetime;
-        let retryAt: number | undefined;
-        const outstanding =
-          envelopes && !expired
-            ? await this.#send(batch.body, envelopes, true, (deadline) => {
-                retryAt = deadline;
-              })
+        const key = this.#acknowledgementKey(batch.id);
+        const envelopes =
+          !acknowledgedBatches.has(key) && now - batch.createdAt < this.#lifetime
+            ? decode(batch.body, this.destination.instrumentationKey)
             : undefined;
+        let retryAt: number | undefined;
+        const outstanding = envelopes
+          ? await this.#send(batch.body, envelopes, true, (deadline) => {
+              retryAt = deadline;
+            })
+          : undefined;
         if (outstanding === undefined) {
-          if (!(await store.remove(batch.id))) return 5_000;
+          if (!(await store.remove(batch.id))) {
+            acknowledgedBatches.add(key);
+            if (acknowledgedBatches.size > MAX_ACKNOWLEDGED_BATCHES) {
+              const oldest = acknowledgedBatches.values().next();
+              if (!oldest.done) acknowledgedBatches.delete(oldest.value);
+            }
+            return 5_000;
+          }
+          acknowledgedBatches.delete(key);
         } else {
           const deadline = Math.max(Date.now() + 5_000, retryAt ?? Date.now() + 60_000);
           if (
@@ -222,6 +239,10 @@ class OfflineDelivery implements OfflinePolicy {
       if (state !== "next") return state;
     }
     return 5_000;
+  }
+
+  #acknowledgementKey(id: string): string {
+    return JSON.stringify([this.#lockName, id]);
   }
 
   async #locked<T>(operation: () => Promise<T>, settle = false): Promise<T | undefined> {
