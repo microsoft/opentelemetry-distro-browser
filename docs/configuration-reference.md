@@ -186,6 +186,25 @@ still apply, and cross-origin endpoints must allow the headers in their CORS pre
 Headers do not apply to the separate SDK Stats reports or generated-loader failure reports, and the
 generated loader does not yet expose this option. Do not put secrets in browser configuration.
 
+#### Ingestion Cross-Origin Resource Policy
+
+Set `azureMonitor.corsPolicy: "same-site"` to send the
+`X-Set-Cross-Origin-Resource-Policy` request header with trace and log ingestion. Supported values
+are `"same-origin"`, `"same-site"` and `"cross-origin"`; omitted or unsupported values add no header.
+The same option works on standalone Azure Monitor exporters. It asks a compatible ingestion
+endpoint to set its response's `Cross-Origin-Resource-Policy`; it does not change Fetch mode or
+credentials, bypass CORS, or set a response header on its own.
+
+The value is captured at startup, including while a connection string promise is pending, and is
+not changed by `updateCfg`. It applies to normal, retry and keepalive Fetch requests, including the
+legacy URLs above. An explicit `customHeaders` entry for the same header takes precedence where
+custom headers are allowed. Cross-origin endpoints must allow this header in their CORS preflight
+response. Beacon cannot carry it; set `azureMonitor.disableBeacon: true` if your endpoint requires
+the header, with the same unload-delivery tradeoff described above. Separate SDK Stats requests do
+not receive it. The generated loader does not yet expose this option.
+
+#### Buffering unsent telemetry
+
 Unsent Azure Monitor telemetry is buffered in `sessionStorage` and sent first by the next page load
 in the same tab. The buffer covers telemetry that is in flight when the page goes away, does not
 fit the unload beacon, or fails with a retriable error; after a partial response only the

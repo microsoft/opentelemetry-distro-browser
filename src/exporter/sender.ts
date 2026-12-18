@@ -45,6 +45,7 @@ const trustedIngestionHostSuffixGroups = [
 
 export interface SenderOptions {
   readonly endpoint: string;
+  readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
   readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
   readonly fetch?: typeof globalThis.fetch;
   readonly sendBeacon?: typeof globalThis.navigator.sendBeacon;
@@ -99,6 +100,7 @@ export type SenderResultType = SenderResult | BeaconSenderResult;
 export class Sender {
   #endpoint: string;
   #compress: boolean;
+  readonly #corsPolicy: SenderOptions["corsPolicy"];
   readonly #headers: Record<string, string>;
   readonly #fetch: typeof globalThis.fetch;
   readonly #sendBeacon: typeof globalThis.navigator.sendBeacon | undefined;
@@ -114,6 +116,11 @@ export class Sender {
   public constructor(options: SenderOptions) {
     this.#endpoint = options.endpoint;
     this.#compress = isTrustedIngestionEndpoint(options.endpoint);
+    const corsPolicy = options.corsPolicy;
+    this.#corsPolicy =
+      corsPolicy === "same-origin" || corsPolicy === "same-site" || corsPolicy === "cross-origin"
+        ? corsPolicy
+        : undefined;
     const headers = new Headers();
     for (const { header, value } of options.customHeaders ?? []) {
       if (typeof header !== "string" || typeof value !== "string") {
@@ -400,6 +407,9 @@ export class Sender {
               const pending = this.#fetch(endpoint, {
                 method: "POST",
                 headers: {
+                  ...(this.#corsPolicy
+                    ? { "x-set-cross-origin-resource-policy": this.#corsPolicy }
+                    : {}),
                   // Match AIJS's exact legacy exclusions, not the broader gzip host allowlist.
                   ...([
                     "https://dc.services.visualstudio.com/v2/track",

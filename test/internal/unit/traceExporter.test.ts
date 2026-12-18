@@ -157,6 +157,7 @@ describe("AzureMonitorSpanExporter", () => {
     vi.stubGlobal("fetch", ingestion.fetch);
     const exporter = new AzureMonitorSpanExporter({
       connectionString: ingestion.connectionString,
+      corsPolicy: "same-site",
       customHeaders: Object.freeze([Object.freeze({ header: "X-Route", value: "spans" })]),
     });
     try {
@@ -164,6 +165,9 @@ describe("AzureMonitorSpanExporter", () => {
       expect(ingestion.fetch).toHaveBeenCalledOnce();
       expect(ingestion.requests[0].request.url).toBe(ingestion.senderOptions.endpoint);
       expect(ingestion.requests[0].request.headers.get("x-route")).toBe("spans");
+      expect(ingestion.requests[0].request.headers.get("x-set-cross-origin-resource-policy")).toBe(
+        "same-site",
+      );
       expect(ingestion.requests[0].envelopes).toEqual([
         expect.objectContaining({
           name: "Microsoft.ApplicationInsights.RemoteDependency",

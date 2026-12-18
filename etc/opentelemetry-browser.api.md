@@ -44,6 +44,7 @@ export class AzureMonitorLogRecordExporter implements LogRecordExporter {
 // @public
 export interface AzureMonitorOptions<TConnectionString extends string | Promise<string> = string> {
     readonly connectionString: TConnectionString;
+    readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
     readonly customHeaders?: readonly {
         readonly header: string;
         readonly value: string;

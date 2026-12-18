@@ -79,13 +79,20 @@ it("returns before resolution and bounds traces and logs together before batchin
   installFakeClock();
   const pending = deferred();
   const customHeaders = [{ header: "X-Route", value: "captured" }];
+  const azureMonitor = {
+    connectionString: pending.promise,
+    initInMemoMaxSize: 2,
+    customHeaders,
+    corsPolicy: "same-site" as "same-site" | "cross-origin",
+  };
   const customSpan = { onStart() {}, onEnd: vi.fn(), async forceFlush() {}, async shutdown() {} };
   const customLog = { onEmit: vi.fn(), async forceFlush() {}, async shutdown() {} };
   const starting = start({
-    azureMonitor: { connectionString: pending.promise, initInMemoMaxSize: 2, customHeaders },
+    azureMonitor,
     spanProcessors: [customSpan],
     logRecordProcessors: [customLog],
   });
+  azureMonitor.corsPolicy = "cross-origin";
   customHeaders[0].value = "changed during initialization";
   const result = await starting;
   customHeaders.push({ header: "X-Late", value: "not captured" });
@@ -114,6 +121,7 @@ it("returns before resolution and bounds traces and logs together before batchin
   for (const [, init] of result.fetch.mock.calls) {
     expect(new Headers(init?.headers).get("x-route")).toBe("captured");
     expect(new Headers(init?.headers).has("x-late")).toBe(false);
+    expect(new Headers(init?.headers).get("x-set-cross-origin-resource-policy")).toBe("same-site");
   }
 });
 
