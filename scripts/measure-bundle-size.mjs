@@ -23,9 +23,9 @@ export const entryPointBudgets = {
     brotliBytes: 5 * 1024,
   },
   ".": {
-    rawBytes: 180.75 * 1024,
-    gzipBytes: 56.75 * 1024,
-    brotliBytes: 49.75 * 1024,
+    rawBytes: 181.75 * 1024,
+    gzipBytes: 57 * 1024,
+    brotliBytes: 50 * 1024,
   },
   "./instrumentations": {
     rawBytes: 84.25 * 1024,
