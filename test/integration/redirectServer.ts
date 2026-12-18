@@ -15,7 +15,7 @@ declare module "vitest" {
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const ingestedEnvelopes = new Map<string, unknown[]>();
   const ingestedReferrers = new Map<string, string[]>();
-  const ingestedHeaders = new Map<string, string[]>();
+  const ingestedHeaders = new Map<string, { context: string; corsPolicy: string }[]>();
   const throttledRuns = new Set<string>();
   // Browser projects share this server; keep each test run's request counts independent.
   const requestCounts = new Map<string, { redirectRequests: number; finalRequests: number }>();
@@ -89,7 +89,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
         ]);
         ingestedHeaders.set(runId, [
           ...(ingestedHeaders.get(runId) ?? []),
-          String(request.headers["x-test-context"] ?? ""),
+          {
+            context: String(request.headers["x-test-context"] ?? ""),
+            corsPolicy: String(request.headers["x-set-cross-origin-resource-policy"] ?? ""),
+          },
         ]);
         if (
           envelopes.some(
@@ -219,7 +222,7 @@ function setCorsHeaders(response: ServerResponse): void {
   response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
   response.setHeader(
     "access-control-allow-headers",
-    "baggage, content-type, content-encoding, traceparent, tracestate, x-test-context, x-public, x-ignore, authorization, x-api-key",
+    "baggage, content-type, content-encoding, traceparent, tracestate, x-test-context, x-public, x-ignore, authorization, x-api-key, x-set-cross-origin-resource-policy",
   );
 }
 

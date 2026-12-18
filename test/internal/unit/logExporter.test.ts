@@ -70,6 +70,7 @@ describe("AzureMonitorLogRecordExporter", () => {
     vi.stubGlobal("fetch", ingestion.fetch);
     const exporter = new AzureMonitorLogRecordExporter({
       connectionString: ingestion.connectionString,
+      corsPolicy: "cross-origin",
       customHeaders: [{ header: "X-Route", value: "logs" }],
     });
 
@@ -81,6 +82,9 @@ describe("AzureMonitorLogRecordExporter", () => {
       expect(result).toEqual({ code: ExportResultCode.SUCCESS });
       expect(ingestion.fetch).toHaveBeenCalledOnce();
       expect(ingestion.requests[0].request.headers.get("x-route")).toBe("logs");
+      expect(ingestion.requests[0].request.headers.get("x-set-cross-origin-resource-policy")).toBe(
+        "cross-origin",
+      );
       expect(ingestion.requests[0].envelopes[0]).toMatchObject({
         data: { baseType: "MessageData", baseData: { message: "checkout completed" } },
       });

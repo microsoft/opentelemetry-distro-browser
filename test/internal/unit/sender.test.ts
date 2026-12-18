@@ -13,6 +13,53 @@ afterEach(() => {
 });
 
 describe("Sender", () => {
+  it.each(["same-origin", "same-site", "cross-origin"] as const)(
+    "captures CORP policy %s for normal and keepalive Fetch without changing request mode",
+    async (corsPolicy) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const options = { endpoint: "https://example.test/v2/track", fetch, corsPolicy };
+      const sender = new Sender(options);
+      options.corsPolicy = corsPolicy === "same-origin" ? "cross-origin" : "same-origin";
+      try {
+        for (const unloading of [false, true]) {
+          await sender.send({ body: new Uint8Array(), contentType: "application/json", unloading });
+        }
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([false, true]);
+        for (const [, init] of fetch.mock.calls) {
+          expect(init?.headers).toEqual({
+            "content-type": "application/json",
+            "x-set-cross-origin-resource-policy": corsPolicy,
+          });
+          expect(init).not.toHaveProperty("mode");
+          expect(init).not.toHaveProperty("credentials");
+        }
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([undefined, null, "", "include", "SAME-ORIGIN", "same-site ", 42, {}])(
+    "ignores unsupported CORP policy %j",
+    async (corsPolicy) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        corsPolicy: corsPolicy as "same-origin",
+      });
+      try {
+        await sender.send({ body: new Uint8Array(), contentType: "application/json" });
+        expect(
+          new Headers(fetch.mock.calls[0][1]?.headers).has("x-set-cross-origin-resource-policy"),
+        ).toBe(false);
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
   it.each([false, true])(
     "captures custom headers for normal and unload Fetch (unloading: %s)",
     async (unloading) => {
@@ -56,13 +103,20 @@ describe("Sender", () => {
     const sender = new Sender({
       endpoint,
       fetch,
-      customHeaders: [{ header: "X-Telemetry-Route", value: "web" }],
+      corsPolicy: "same-site",
+      customHeaders: [
+        { header: "X-Telemetry-Route", value: "web" },
+        { header: "X-Set-Cross-Origin-Resource-Policy", value: "cross-origin" },
+      ],
     });
     try {
       await sender.send({ body: new Uint8Array(), contentType: "application/json" });
       expect(new Headers(fetch.mock.calls[0][1]?.headers).get("x-telemetry-route")).toBe(
         included ? "web" : null,
       );
+      expect(
+        new Headers(fetch.mock.calls[0][1]?.headers).get("x-set-cross-origin-resource-policy"),
+      ).toBe(included ? "cross-origin" : "same-site");
     } finally {
       sender.dispose();
     }
@@ -91,6 +145,7 @@ describe("Sender", () => {
     const sender = new Sender({
       endpoint: "https://eastus-8.in.applicationinsights.azure.com/v2/track",
       fetch,
+      corsPolicy: "same-site",
       customHeaders: [
         { header: "X-Route", value: "web" },
         { header: "Content-Encoding", value: "br" },
@@ -102,6 +157,7 @@ describe("Sender", () => {
       expect(fetch.mock.calls[0][1]?.headers).toEqual({
         "content-type": "application/json",
         "content-encoding": "gzip",
+        "x-set-cross-origin-resource-policy": "same-site",
         "x-route": "web",
       });
       await expect(
@@ -119,6 +175,7 @@ describe("Sender", () => {
       endpoint: "https://example.test/v2/track",
       fetch,
       sendBeacon,
+      corsPolicy: "cross-origin",
       customHeaders: [{ header: "X-Route", value: "web" }],
     });
     try {
@@ -130,6 +187,9 @@ describe("Sender", () => {
         }),
       ).resolves.toEqual({ transport: "beacon" });
       expect(new Headers(fetch.mock.calls[0][1]?.headers).get("x-route")).toBe("web");
+      expect(
+        new Headers(fetch.mock.calls[0][1]?.headers).get("x-set-cross-origin-resource-policy"),
+      ).toBe("cross-origin");
       expect(sendBeacon).toHaveBeenCalledExactlyOnceWith(
         "https://example.test/v2/track",
         expect.any(Blob),
@@ -1118,6 +1178,7 @@ describe("Sender", () => {
       fetch,
       delay,
       random: () => 0.5,
+      corsPolicy: "same-origin",
       customHeaders: [{ header: "X-Route", value: "retry" }],
     });
 
@@ -1130,6 +1191,11 @@ describe("Sender", () => {
       "retry",
       "retry",
     ]);
+    expect(
+      fetch.mock.calls.map(([, init]) =>
+        new Headers(init?.headers).get("x-set-cross-origin-resource-policy"),
+      ),
+    ).toEqual(["same-origin", "same-origin"]);
   });
 
   it("retries a browser transport failure", async () => {

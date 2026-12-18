@@ -244,11 +244,13 @@ it("isolates exporter headers without forwarding them to SDK Stats", async () =>
   const first = createClient({
     connectionString,
     sdkStats: { enabled: true },
+    corsPolicy: "same-origin",
     customHeaders: [{ header: "X-Route", value: "first" }],
   });
   const second = createClient({
     connectionString,
     sdkStats: { enabled: true },
+    corsPolicy: "cross-origin",
     customHeaders: [{ header: "X-Route", value: "second" }],
   });
   for (const client of [first, second]) {
@@ -258,10 +260,16 @@ it("isolates exporter headers without forwarding them to SDK Stats", async () =>
     "first",
     "second",
   ]);
+  expect(
+    fetch.mock.calls.map(([, init]) =>
+      new Headers(init?.headers).get("x-set-cross-origin-resource-policy"),
+    ),
+  ).toEqual(["same-origin", "cross-origin"]);
   await Promise.all([first.forceFlush(), second.forceFlush()]);
   expect(reports).toHaveLength(2);
   for (const [, init] of fetch.mock.calls.slice(2)) {
     expect(new Headers(init?.headers).has("x-route")).toBe(false);
+    expect(new Headers(init?.headers).has("x-set-cross-origin-resource-policy")).toBe(false);
   }
 });
 

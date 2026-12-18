@@ -55,6 +55,13 @@ export interface AzureMonitorOptions<TConnectionString extends string | Promise<
   /** Maximum spans and logs buffered together while waiting. Defaults to 100; zero drops all. */
   readonly initInMemoMaxSize?: number;
   /**
+   * Startup-only value for the `X-Set-Cross-Origin-Resource-Policy` ingestion request header.
+   * Does not change Fetch mode or credentials. Unsupported values are ignored, as in AIJS.
+   * Applies to legacy endpoints too; `customHeaders` takes precedence where allowed.
+   * Ignored by `sendBeacon` and separate SDK Stats requests.
+   */
+  readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
+  /**
    * Startup-only ingestion headers, captured by value. Duplicate names use the last value.
    * Ignored for the three legacy Application Insights ingestion URLs and by `sendBeacon`.
    * `Content-Type` and `Content-Encoding` remain SDK-owned. Browser header and CORS rules apply.
@@ -96,6 +103,7 @@ export class AzureMonitorExportClient {
     try {
       this.#sender = new Sender({
         endpoint: `${ingestionEndpoint}/v2/track`,
+        corsPolicy: options.corsPolicy,
         customHeaders: options.customHeaders,
         disableBeacon: unloadBeaconPolicies.get(options) ?? options.disableBeacon,
         stats: this.#stats,

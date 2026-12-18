@@ -147,6 +147,7 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
   >();
   expectTypeOf<keyof AzureMonitorOptions>().toEqualTypeOf<
     | "connectionString"
+    | "corsPolicy"
     | "customHeaders"
     | "disableBeacon"
     | "sdkStats"
@@ -156,6 +157,9 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
   expectTypeOf<AzureMonitorOptions["customHeaders"]>().toEqualTypeOf<
     readonly { readonly header: string; readonly value: string }[] | undefined
   >();
+  expectTypeOf<Pick<AzureMonitorOptions, "corsPolicy">>().toEqualTypeOf<{
+    readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
+  }>();
   expectTypeOf<Pick<AzureMonitorOptions, "disableBeacon">>().toEqualTypeOf<{
     readonly disableBeacon?: boolean;
   }>();
