@@ -196,6 +196,40 @@ describe("Azure Monitor offline delivery", () => {
     expect(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))).toEqual([item]);
   });
 
+  it("retries failed cleanup without resending an acknowledged batch from another client", async () => {
+    const storage = new MemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const fetch = stubFetch();
+    const prefix = crypto.randomUUID();
+    const first = offlineClient(prefix);
+    const second = offlineClient(prefix);
+    expect(await exportAsync(first, [envelope("accepted")])).toMatchObject({
+      code: ExportResultCode.SUCCESS,
+    });
+    await first.shutdown();
+    const storedKey = storage.key(0);
+    const removeItem = storage.removeItem.bind(storage);
+    const remove = vi.spyOn(storage, "removeItem").mockImplementation((key) => {
+      if (key === storedKey) throw new DOMException("Batch removal failed", "SecurityError");
+      removeItem(key);
+    });
+    online.mockReturnValue(true);
+    await second.forceFlush();
+    expect(storage.length).toBe(1);
+    expect(sentNames(fetch)).toEqual([["accepted"]]);
+
+    await second.shutdown();
+    const replacement = offlineClient(prefix);
+    await replacement.forceFlush();
+    expect(storage.length).toBe(1);
+    expect(sentNames(fetch)).toEqual([["accepted"]]);
+    remove.mockRestore();
+    await replacement.forceFlush();
+    expect(storage.length).toBe(0);
+    expect(sentNames(fetch)).toEqual([["accepted"]]);
+  });
+
   it("keeps only the retriable envelopes after partial acceptance and waits out Retry-After", async () => {
     vi.stubGlobal("localStorage", new MemoryStorage());
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
