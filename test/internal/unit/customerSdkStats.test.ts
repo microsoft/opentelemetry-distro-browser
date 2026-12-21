@@ -48,6 +48,7 @@ import { isSdkIngestionUrl, rememberSdkIngestionUrl } from "../../../src/shared/
 import {
   useMicrosoftOpenTelemetry,
   type MicrosoftOpenTelemetryBrowser,
+  type SendPOSTFunction,
 } from "../../../src/index.js";
 import { getInternalSdkStatsConfiguration } from "../../fixtures/sdkStatsConfigurationMock.js";
 
@@ -240,38 +241,62 @@ it("releases stats ownership when custom-header validation fails", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("isolates exporter headers without forwarding them to SDK Stats", async () => {
-  const first = createClient({
-    connectionString,
-    sdkStats: { enabled: true },
-    corsPolicy: "same-origin",
-    customHeaders: [{ header: "X-Route", value: "first" }],
-  });
-  const second = createClient({
-    connectionString,
-    sdkStats: { enabled: true },
-    corsPolicy: "cross-origin",
-    customHeaders: [{ header: "X-Route", value: "second" }],
-  });
-  for (const client of [first, second]) {
-    await new Promise<void>((resolve) => client.export(request().envelopes, () => resolve()));
-  }
-  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-route"))).toEqual([
-    "first",
-    "second",
-  ]);
-  expect(
-    fetch.mock.calls.map(([, init]) =>
-      new Headers(init?.headers).get("x-set-cross-origin-resource-policy"),
-    ),
-  ).toEqual(["same-origin", "cross-origin"]);
-  await Promise.all([first.forceFlush(), second.forceFlush()]);
-  expect(reports).toHaveLength(2);
-  for (const [, init] of fetch.mock.calls.slice(2)) {
-    expect(new Headers(init?.headers).has("x-route")).toBe(false);
-    expect(new Headers(init?.headers).has("x-set-cross-origin-resource-policy")).toBe(false);
-  }
-});
+it.each([false, true])(
+  "isolates per-client transports and headers from SDK Stats (forced override: %s)",
+  async (alwaysUseXhrOverride) => {
+    const sendPOST = vi.fn<SendPOSTFunction>(async (payload, complete) => {
+      const response = await fetch(payload.urlString, {
+        method: "POST",
+        headers: payload.headers,
+        body:
+          typeof payload.data === "string" ? payload.data : new TextDecoder().decode(payload.data),
+      });
+      complete(response.status, Object.fromEntries(response.headers), await response.text());
+      return true;
+    });
+    const first = createClient({
+      connectionString,
+      sdkStats: { enabled: true },
+      corsPolicy: "same-origin",
+      customHeaders: [{ header: "X-Route", value: "first" }],
+      httpXHROverride: { sendPOST },
+      alwaysUseXhrOverride,
+    });
+    const second = createClient({
+      connectionString,
+      sdkStats: { enabled: true },
+      corsPolicy: "cross-origin",
+      customHeaders: [{ header: "X-Route", value: "second" }],
+      httpXHROverride: { sendPOST },
+      alwaysUseXhrOverride: false,
+    });
+    for (const client of [first, second]) {
+      await expect(exportAsync(client, request().envelopes)).resolves.toEqual({
+        code: ExportResultCode.SUCCESS,
+      });
+    }
+    expect(sendPOST).toHaveBeenCalledTimes(alwaysUseXhrOverride ? 1 : 0);
+    expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-route"))).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(
+      fetch.mock.calls.map(([, init]) =>
+        new Headers(init?.headers).get("x-set-cross-origin-resource-policy"),
+      ),
+    ).toEqual(["same-origin", "cross-origin"]);
+    await Promise.all([first.forceFlush(), second.forceFlush()]);
+    expect(sendPOST).toHaveBeenCalledTimes(alwaysUseXhrOverride ? 1 : 0);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(reports).toHaveLength(2);
+    expect(totals()).toEqual({ "Item_Success_Count:DEPENDENCY": 2 });
+    for (const [, init] of fetch.mock.calls.slice(2)) {
+      expect(new Headers(init?.headers).has("x-route")).toBe(false);
+      expect(new Headers(init?.headers).has("x-set-cross-origin-resource-policy")).toBe(false);
+      expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
+    }
+  },
+);
 
 it.each([undefined, {}, { enabled: false }])(
   "allocates no reporter without explicit opt-in: %j",
@@ -860,6 +885,45 @@ it("reports collected counts despite a hung flush without cancelling application
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each(["spans", "logs"] as const)(
+  "keeps a custom %s export pending after flush expires and accepts its later callback",
+  async (signal) => {
+    const clock = installFakeClock();
+    const sendPOST = vi.fn<SendPOSTFunction>();
+    const exporter = createExporter(signal, {
+      connectionString,
+      sdkStats: { enabled: true },
+      httpXHROverride: { sendPOST },
+      alwaysUseXhrOverride: true,
+    });
+    const callback = vi.fn();
+    if (signal === "spans") {
+      (exporter as AzureMonitorSpanExporter).export([createReadableSpan()], callback);
+    } else {
+      (exporter as AzureMonitorLogRecordExporter).export([createReadableLogRecord()], callback);
+    }
+    const flushing = expect(exporter.forceFlush()).rejects.toThrow("Operation timed out");
+    await clock.advance(MAX_FLUSH_WAIT_MS + 1);
+    await flushing;
+    expect(sendPOST).toHaveBeenCalledOnce();
+    expect(sendPOST.mock.calls[0][0]).not.toHaveProperty("timeout");
+    expect(callback).not.toHaveBeenCalled();
+    expect(totals()).toEqual({});
+
+    sendPOST.mock.calls[0][1](200, {}, "");
+    await exporter.forceFlush();
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ code: ExportResultCode.SUCCESS });
+    expect(totals()).toEqual({
+      [`Item_Success_Count:${signal === "spans" ? "DEPENDENCY" : "TRACE"}`]: 1,
+    });
+    sendPOST.mock.calls[0][1](500, {}, "duplicate ignored");
+    await exporter.shutdown();
+    expect(callback).toHaveBeenCalledOnce();
+    expect(sendPOST).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it.each([20, 30])(
   "preserves Retry-After: %ss while flushing with stats disabled",
   async (seconds) => {
@@ -896,6 +960,45 @@ it("lets shutdown own final reports when an earlier flush is still draining", as
   await flushing;
   await settled;
   expect(fetch).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("bounds shutdown of a hung forced POST override and ignores its late callback", async () => {
+  const clock = installFakeClock();
+  const sendPOST = vi.fn<SendPOSTFunction>();
+  const options = {
+    connectionString,
+    sdkStats: { enabled: true },
+    httpXHROverride: { sendPOST },
+    alwaysUseXhrOverride: true,
+  };
+  sessionBufferStorage.set(options, null);
+  const client = createClient(options);
+  const callback = vi.fn();
+  client.export(request().envelopes, callback);
+  const shutdown = client.shutdown();
+  expect(client.shutdown()).toBe(shutdown);
+  const expected = expect(shutdown).rejects.toThrow("Exporter shutdown timed out.");
+  await clock.advance(MAX_SHUTDOWN_WAIT_MS - 1);
+  expect(sendPOST).toHaveBeenCalledOnce();
+  expect(callback).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  await clock.advance(1);
+  await expected;
+  expect(callback).toHaveBeenCalledExactlyOnceWith({
+    code: ExportResultCode.FAILED,
+    error: expect.objectContaining({ name: "AbortError" }),
+  });
+  expect(totals()).toEqual({ "Item_Dropped_Count:DEPENDENCY:CLIENT_EXCEPTION": 1 });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  sendPOST.mock.calls[0][1](200, {}, "");
+  await clock.advance(MAX_SHUTDOWN_WAIT_MS);
+  await client.forceFlush();
+  expect(callback).toHaveBeenCalledOnce();
+  expect(sendPOST).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(totals()).toEqual({ "Item_Dropped_Count:DEPENDENCY:CLIENT_EXCEPTION": 1 });
   expect(vi.getTimerCount()).toBe(0);
 });
 

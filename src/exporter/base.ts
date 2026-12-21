@@ -16,6 +16,7 @@ import {
   MAX_SHUTDOWN_WAIT_MS,
 } from "./constants.js";
 import { Sender, type SenderResultType } from "./sender.js";
+import type { IXHROverride } from "./httpXHROverride.js";
 import { createInternalSdkStats, reportFailure, type InternalSdkStats } from "./sdkStats.js";
 import { getInternalSdkStatsConfiguration } from "./sdkStatsConfiguration.js";
 import { SessionBuffer, sessionBufferStorage } from "./sessionBuffer.js";
@@ -68,6 +69,14 @@ export interface AzureMonitorOptions<TConnectionString extends string | Promise<
    */
   readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
   /**
+   * Startup-only custom POST transport, compatible with AIJS. Invalid overrides are ignored.
+   * Native transports are preferred unless `alwaysUseXhrOverride` is true.
+   * Does not replace the separate SDK Stats transport.
+   */
+  readonly httpXHROverride?: IXHROverride;
+  /** Forces a valid custom transport for normal and unload sends. Defaults to false. */
+  readonly alwaysUseXhrOverride?: boolean;
+  /**
    * Disables `sendBeacon` fallback when a keepalive request cannot be queued during page unload.
    * This can prevent pending telemetry from being delivered when the page closes.
    */
@@ -105,6 +114,8 @@ export class AzureMonitorExportClient {
         endpoint: `${ingestionEndpoint}/v2/track`,
         corsPolicy: options.corsPolicy,
         customHeaders: options.customHeaders,
+        httpXHROverride: options.httpXHROverride,
+        alwaysUseXhrOverride: options.alwaysUseXhrOverride,
         disableBeacon: unloadBeaconPolicies.get(options) ?? options.disableBeacon,
         stats: this.#stats,
         itemStats: this.itemStats,

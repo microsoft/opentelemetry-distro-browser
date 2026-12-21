@@ -15,6 +15,8 @@ import {
   useMicrosoftOpenTelemetry,
   type AzureMonitorOptions,
   type BrowserInstrumentation,
+  type IPayloadData,
+  type IXHROverride,
   type MicrosoftOpenTelemetryBrowser,
   type MicrosoftOpenTelemetryBrowserConfigurationUpdate,
   type MicrosoftOpenTelemetryBrowserConfigurationSync,
@@ -29,7 +31,9 @@ import {
   type MicrosoftOpenTelemetryBrowserSessionOptions,
   type MicrosoftOpenTelemetryBrowserTraceOptions,
   type MicrosoftOpenTelemetryBrowserUserContext,
+  type OnCompleteCallback,
   type PageViewInstrumentationConfig,
+  type SendPOSTFunction,
 } from "../../../src/index.js";
 
 it("exposes distro-owned configuration and lifecycle contracts", () => {
@@ -149,6 +153,8 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
     | "connectionString"
     | "corsPolicy"
     | "customHeaders"
+    | "httpXHROverride"
+    | "alwaysUseXhrOverride"
     | "disableBeacon"
     | "sdkStats"
     | "initTimeOut"
@@ -159,6 +165,12 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
   >();
   expectTypeOf<Pick<AzureMonitorOptions, "corsPolicy">>().toEqualTypeOf<{
     readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
+  }>();
+  expectTypeOf<
+    Pick<AzureMonitorOptions, "httpXHROverride" | "alwaysUseXhrOverride">
+  >().toEqualTypeOf<{
+    readonly httpXHROverride?: IXHROverride;
+    readonly alwaysUseXhrOverride?: boolean;
   }>();
   expectTypeOf<Pick<AzureMonitorOptions, "disableBeacon">>().toEqualTypeOf<{
     readonly disableBeacon?: boolean;
@@ -226,6 +238,34 @@ it("exposes distro-owned configuration and lifecycle contracts", () => {
   expectTypeOf<
     MicrosoftOpenTelemetryBrowser["userContext"]
   >().toEqualTypeOf<MicrosoftOpenTelemetryBrowserUserContext>();
+});
+
+it("exposes custom POST payload, callback and transport contracts", () => {
+  expectTypeOf<IPayloadData>().toEqualTypeOf<{
+    urlString: string;
+    data: Uint8Array | string;
+    headers?: { [name: string]: string };
+    timeout?: number;
+    disableXhrSync?: boolean;
+    disableFetchKeepAlive?: boolean;
+    sendReason?: number;
+  }>();
+  expectTypeOf<OnCompleteCallback>().toEqualTypeOf<
+    (
+      status: number,
+      headers: { [headerName: string]: string },
+      response?: string,
+      payload?: IPayloadData,
+    ) => void
+  >();
+  expectTypeOf<SendPOSTFunction>().toEqualTypeOf<
+    (
+      payload: IPayloadData,
+      oncomplete: OnCompleteCallback,
+      sync?: boolean,
+    ) => void | PromiseLike<boolean>
+  >();
+  expectTypeOf<IXHROverride>().toEqualTypeOf<{ sendPOST: SendPOSTFunction }>();
 });
 
 it("exposes sampling, session lifetime and unload beacon runtime updates", () => {

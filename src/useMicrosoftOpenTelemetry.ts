@@ -8,6 +8,7 @@ import {
 } from "./context/contextProcessors.js";
 import { createSession } from "./session/createSession.js";
 import { snapshotSdkStatsOptions } from "./exporter/customerSdkStats.js";
+import { snapshotHttpXHROverride } from "./exporter/httpXHROverride.js";
 import { createKeyValueStorage } from "./storage/keyValueStorage.js";
 import { createSessionBufferStorage, sessionBufferStorage } from "./exporter/sessionBuffer.js";
 import { createCookieUserContext } from "./user/createCookieUserContext.js";
@@ -204,6 +205,9 @@ export async function useMicrosoftOpenTelemetry(
       header,
       value,
     }));
+  }
+  if (azureMonitor) {
+    azureMonitor.httpXHROverride = snapshotHttpXHROverride(azureMonitor.httpXHROverride);
   }
   const samplingPercentage = options.samplingPercentage;
   const configuration = createRuntimeConfiguration(
