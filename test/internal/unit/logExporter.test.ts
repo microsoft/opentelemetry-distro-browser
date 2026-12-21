@@ -9,6 +9,7 @@ import {
   MAX_BEACON_BODY_SIZE,
   MAX_PENDING_KEEPALIVE_BODY_SIZE,
 } from "../../../src/exporter/constants.js";
+import type { SendPOSTFunction } from "../../../src/index.js";
 import { AzureMonitorLogRecordExporter } from "../../../src/exporter/log.js";
 import { createMockIngestionEndpoint } from "../../fixtures/azureMonitor.js";
 import { installFakeClock } from "../../fixtures/clock.js";
@@ -92,6 +93,60 @@ describe("AzureMonitorLogRecordExporter", () => {
       await exporter.shutdown();
     }
   });
+
+  it.each([undefined, false, true])(
+    "wires the log POST override and prefers native transport unless forced: %s",
+    async (alwaysUseXhrOverride) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null));
+      vi.stubGlobal("fetch", fetch);
+      const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}, ""));
+      const exporter = new AzureMonitorLogRecordExporter({
+        connectionString,
+        httpXHROverride: { sendPOST },
+        alwaysUseXhrOverride,
+        corsPolicy: "cross-origin",
+        customHeaders: [{ header: "X-Route", value: "logs" }],
+      });
+      try {
+        await expect(
+          exportLogs(exporter, [createReadableLogRecord({ body: "checkout completed" })]),
+        ).resolves.toEqual({ code: ExportResultCode.SUCCESS });
+        expect(fetch).toHaveBeenCalledTimes(alwaysUseXhrOverride ? 0 : 1);
+        expect(sendPOST).toHaveBeenCalledTimes(alwaysUseXhrOverride ? 1 : 0);
+        if (alwaysUseXhrOverride) {
+          const [payload, complete, sync] = sendPOST.mock.calls[0];
+          expect(payload).toEqual({
+            urlString: "https://example.test/v2/track",
+            data: expect.any(String),
+            headers: {
+              "content-type": "application/json",
+              "x-route": "logs",
+              "x-set-cross-origin-resource-policy": "cross-origin",
+            },
+            disableXhrSync: false,
+            disableFetchKeepAlive: false,
+          });
+          expect(complete).toBeTypeOf("function");
+          expect(sync).toBe(false);
+          expect(
+            JSON.parse(
+              typeof payload.data === "string"
+                ? payload.data
+                : new TextDecoder().decode(payload.data),
+            ),
+          ).toMatchObject([
+            {
+              name: "Microsoft.ApplicationInsights.Message",
+              iKey: "00000000-0000-0000-0000-000000000000",
+              data: { baseType: "MessageData", baseData: { message: "checkout completed" } },
+            },
+          ]);
+        }
+      } finally {
+        await exporter.shutdown();
+      }
+    },
+  );
 
   it.each(["forceFlush", "shutdown"] as const)(
     "settles %s promptly when ingestion requests a day-long retry delay",

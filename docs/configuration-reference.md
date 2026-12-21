@@ -203,6 +203,99 @@ response. Beacon cannot carry it; set `azureMonitor.disableBeacon: true` if your
 the header, with the same unload-delivery tradeoff described above. Separate SDK Stats requests do
 not receive it. The generated loader does not yet expose this option.
 
+#### Custom ingestion transport
+
+Set `azureMonitor.httpXHROverride` to an object with a `sendPOST(payload, oncomplete, sync)`
+method to supply a custom transport for trace and log ingestion. Set
+`azureMonitor.alwaysUseXhrOverride: true` to use it for every ingestion attempt, including
+page unload. The same options work on standalone Azure Monitor exporters. Despite the AIJS
+option name, the transport can use Fetch, XHR, or another application-provided HTTP mechanism.
+
+```typescript
+const telemetry = await useMicrosoftOpenTelemetry({
+  azureMonitor: {
+    connectionString: "InstrumentationKey=YOUR_KEY",
+    alwaysUseXhrOverride: true,
+    httpXHROverride: {
+      sendPOST(payload, oncomplete, sync) {
+        const xhr = new XMLHttpRequest();
+        // Use asynchronous XHR; browsers can block synchronous XHR during unload.
+        xhr.open("POST", payload.urlString, true);
+        // This timeout is chosen by the application, not imposed by the SDK.
+        xhr.timeout = payload.timeout ?? 30000;
+        for (const [name, value] of Object.entries(payload.headers ?? {})) {
+          xhr.setRequestHeader(name, value);
+        }
+        xhr.onload = () => {
+          const retryAfter = xhr.getResponseHeader("Retry-After");
+          oncomplete(xhr.status, retryAfter ? { "retry-after": retryAfter } : {}, xhr.responseText);
+        };
+        xhr.onerror = xhr.ontimeout = xhr.onabort = () => oncomplete(0, {});
+        xhr.send(typeof payload.data === "string" ? payload.data : new Uint8Array(payload.data));
+        // `sync` is true on unload; this asynchronous example cannot guarantee unload delivery.
+        void sync;
+      },
+    },
+  },
+});
+```
+
+Selection follows AIJS's native-first behavior. `alwaysUseXhrOverride` defaults to `false`:
+normal sends prefer native Fetch, and unload sends prefer keepalive Fetch with the existing
+Beacon fallback. An unforced override is selected only when no applicable native transport is
+available; it is not a fallback for a native network error. `true` forces a valid override and
+never falls back to native Fetch or Beacon after that override fails. Omitted or invalid overrides
+are ignored, including when the force flag is set.
+
+The SDK captures the original `sendPOST` method, its receiver, and the force flag at startup,
+including while a connection string promise is pending. Replacing the method or original options
+does not update them; `updateCfg` does not accept these options. Mutable state used inside the
+application's transport remains application-owned. Separate SDK Stats requests and generated-loader
+failure reports retain their own native transports. The generated loader does not expose these options.
+
+The type-only exports `IXHROverride`, `SendPOSTFunction`, `IPayloadData`, and `OnCompleteCallback`
+describe the AIJS-compatible contract:
+
+- `payload.urlString` is the ingestion URL. `payload.data` is a string for uncompressed telemetry
+  or gzip bytes when `content-encoding: gzip` is set, matching AIJS. The uncompressed string
+  contains serialized JSON telemetry envelopes. The public type remains `string | Uint8Array`.
+  Unload payloads are uncompressed. Existing batching and unload size limits still apply.
+- `payload.headers` includes SDK content headers, allowed custom headers, and configured CORP
+  policy. The existing legacy-endpoint custom-header exclusions still apply. The transport must
+  send the supplied body and headers without corrupting compressed data. Browser CORS rules apply.
+- `payload.timeout` is not set by the SDK, as in AIJS's channel. Choose request timeouts in your
+  transport. Call `oncomplete(status, responseHeaders, responseText?)` once, whether delivery
+  succeeds or fails. Status `0` reports a network failure. HTTP failures, partial
+  responses, and `Retry-After` use the existing bounded retry rules; unload sends do not retry.
+  Response headers are case-insensitive. Redirects are handled by the custom transport; the callback
+  does not expose a final response URL for the SDK to remember.
+- `sync` is `false` for ordinary sends and `true` for unload. It is an urgency hint, not a command
+  to use synchronous XHR. The custom transport owns unload delivery and any keepalive limits it uses.
+- `payload.disableXhrSync` is `false`; the SDK has no synchronous-XHR disable setting.
+  `payload.disableFetchKeepAlive` reports whether Fetch keepalive is unavailable in the sending
+  environment. These are AIJS transport hints; they do not reserve native keepalive capacity.
+- Returning a fulfilled promise does not complete the request; call `oncomplete`. A thrown exception
+  or rejected returned promise fails the attempt. Duplicate and late completions are ignored.
+  There is no SDK-imposed callback deadline. Each Azure Monitor exporter's `forceFlush()` stops
+  waiting for pending application exports after 30 seconds without cancelling delivery; a later
+  callback can still complete an export. Each exporter's shutdown starts a 15-second grace period,
+  after which it fails pending exports and ignores subsequent callbacks. The distribution handle
+  also waits for processor and lifecycle stages; these are not handle-wide deadlines. See
+  [lifecycle controls](#context-propagation-and-lifecycle). Neither a flush timeout nor shutdown
+  can cancel application-owned HTTP work.
+
+The extension point follows AIJS's payload and callback shape, not its complete channel policy.
+Configuration remains startup-only; native selection remains Fetch/keepalive Fetch with Beacon
+fallback rather than AIJS's configurable XHR/Fetch/Beacon ordering. Callback results use this
+distribution's existing retry, partial-response, buffering, and OpenTelemetry lifecycle handling.
+
+The sender invokes `sendPOST` under OpenTelemetry tracing suppression. Start any instrumented Fetch
+or XHR request within that call; a transport that defers starting it must preserve suppression itself.
+Unlike native keepalive Fetch or Beacon, calling a custom transport does not prove that the browser
+accepted an unload request. Buffered telemetry stays pending until completion is reported and may be
+replayed if the page closes first. Handle telemetry payloads carefully and never put secrets in browser
+configuration.
+
 #### Buffering unsent telemetry
 
 Unsent Azure Monitor telemetry is buffered in `sessionStorage` and sent first by the next page load

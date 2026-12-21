@@ -30,6 +30,11 @@ import {
   rememberSdkIngestionUrl,
 } from "../shared/globalOwnership.js";
 import { withAbort } from "../shared/lifecycle.js";
+import {
+  snapshotHttpXHROverride,
+  type IPayloadData,
+  type IXHROverride,
+} from "./httpXHROverride.js";
 
 const trustedIngestionHostSuffixGroups = [
   [
@@ -47,6 +52,8 @@ export interface SenderOptions {
   readonly endpoint: string;
   readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
   readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
+  readonly httpXHROverride?: IXHROverride;
+  readonly alwaysUseXhrOverride?: boolean;
   readonly fetch?: typeof globalThis.fetch;
   readonly sendBeacon?: typeof globalThis.navigator.sendBeacon;
   readonly disableBeacon?: boolean | (() => boolean);
@@ -82,7 +89,7 @@ export interface SendRequest {
 }
 
 export interface SenderResult {
-  readonly transport: "fetch";
+  readonly transport: "fetch" | "override";
   readonly statusCode: number;
   readonly result: string;
   readonly retryAfterMs?: number;
@@ -97,12 +104,17 @@ export interface BeaconSenderResult {
 
 export type SenderResultType = SenderResult | BeaconSenderResult;
 
+type TransportResponse = Pick<Response, "status" | "headers" | "text"> &
+  Partial<Pick<Response, "redirected" | "url">>;
+
 export class Sender {
   #endpoint: string;
   #compress: boolean;
   readonly #corsPolicy: SenderOptions["corsPolicy"];
   readonly #headers: Record<string, string>;
-  readonly #fetch: typeof globalThis.fetch;
+  readonly #fetch: typeof globalThis.fetch | undefined;
+  readonly #override: IXHROverride | undefined;
+  readonly #alwaysUseOverride: boolean;
   readonly #sendBeacon: typeof globalThis.navigator.sendBeacon | undefined;
   readonly #disableBeacon: boolean | (() => boolean);
   readonly #maxPayloadSize: number | undefined;
@@ -131,7 +143,9 @@ export class Sender {
     headers.delete("content-type");
     headers.delete("content-encoding");
     this.#headers = Object.fromEntries(headers);
-    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.#fetch = options.fetch ?? globalThis.fetch?.bind(globalThis);
+    this.#override = snapshotHttpXHROverride(options.httpXHROverride);
+    this.#alwaysUseOverride = options.alwaysUseXhrOverride === true;
     this.#sendBeacon =
       options.sendBeacon ?? globalThis.navigator?.sendBeacon?.bind(globalThis.navigator);
     this.#disableBeacon = options.disableBeacon ?? false;
@@ -171,7 +185,7 @@ export class Sender {
       }
       if (request.unloading === true || request.retry === false) {
         const result = await this.#sendOnce(request, onBodyError);
-        if (result.transport === "fetch" && result.statusCode === 206) {
+        if (result.transport !== "beacon" && result.statusCode === 206) {
           reportPartial(request, result, result.response);
         }
         this.#rememberThrottleDeadline(result);
@@ -322,7 +336,7 @@ export class Sender {
 
   #rememberThrottleDeadline(result: SenderResultType): void {
     if (
-      result.transport === "fetch" &&
+      result.transport !== "beacon" &&
       result.retryAfterMs !== undefined &&
       isRetriable(result.statusCode)
     ) {
@@ -374,7 +388,22 @@ export class Sender {
     let releaseAttempt: (() => void) | undefined;
     let transport: Promise<unknown> | undefined;
     const unloading = request.unloading === true;
-    const useKeepalive = unloading && !request.sdkStats;
+    const fetch = this.#fetch;
+    const useOverride =
+      !!this.#override &&
+      (this.#alwaysUseOverride ||
+        (!this.#fetch &&
+          (!unloading ||
+            !this.#sendBeacon ||
+            (typeof this.#disableBeacon === "function"
+              ? this.#disableBeacon()
+              : this.#disableBeacon))));
+    const override = useOverride ? this.#override : undefined;
+    if (!override && !fetch) {
+      if (unloading) return this.#sendWithBeacon(request);
+      throw new Error("Fetch is unavailable and no custom transport is configured.");
+    }
+    const useKeepalive = unloading && !request.sdkStats && !useOverride;
     const reservation = getKeepaliveReservations()[0];
     if (useKeepalive) {
       if (
@@ -388,7 +417,7 @@ export class Sender {
     }
 
     try {
-      let response: Response;
+      let response: TransportResponse;
       let endpoint = this.#endpoint;
       try {
         const payload =
@@ -404,28 +433,48 @@ export class Sender {
           // Browser context may not survive compression or retry awaits, so suppress at the call.
           response = await withAbort(
             context.with(suppressTracing(context.active()), () => {
-              const pending = this.#fetch(endpoint, {
-                method: "POST",
-                headers: {
-                  ...(this.#corsPolicy
-                    ? { "x-set-cross-origin-resource-policy": this.#corsPolicy }
-                    : {}),
-                  // Match AIJS's exact legacy exclusions, not the broader gzip host allowlist.
-                  ...([
-                    "https://dc.services.visualstudio.com/v2/track",
-                    "https://breeze.aimon.applicationinsights.io/v2/track",
-                    "https://dc-int.services.visualstudio.com/v2/track",
-                  ].includes(endpoint.toLowerCase())
-                    ? {}
-                    : this.#headers),
-                  "content-type": request.contentType,
-                  ...(payload === undefined ? {} : { "content-encoding": "gzip" }),
-                },
-                body: payload ?? request.body,
-                keepalive: useKeepalive,
-                ...(signal ? { signal } : {}),
-                ...(request.sdkStats ? { credentials: "omit", referrerPolicy: "no-referrer" } : {}),
-              });
+              const headers = {
+                ...(this.#corsPolicy
+                  ? { "x-set-cross-origin-resource-policy": this.#corsPolicy }
+                  : {}),
+                // Match AIJS's exact legacy exclusions, not the broader gzip host allowlist.
+                ...([
+                  "https://dc.services.visualstudio.com/v2/track",
+                  "https://breeze.aimon.applicationinsights.io/v2/track",
+                  "https://dc-int.services.visualstudio.com/v2/track",
+                ].includes(endpoint.toLowerCase())
+                  ? {}
+                  : this.#headers),
+                "content-type": request.contentType,
+                ...(payload === undefined ? {} : { "content-encoding": "gzip" }),
+              };
+              const pending = override
+                ? this.#sendOverride(
+                    override,
+                    {
+                      urlString: endpoint,
+                      data: payload ?? new TextDecoder().decode(request.body),
+                      headers,
+                      disableXhrSync: false,
+                      disableFetchKeepAlive:
+                        !fetch ||
+                        (typeof Request !== "undefined" && !("keepalive" in Request.prototype)),
+                    },
+                    unloading,
+                    signal,
+                  )
+                : fetch
+                  ? fetch(endpoint, {
+                      method: "POST",
+                      headers,
+                      body: payload ?? request.body,
+                      keepalive: useKeepalive,
+                      ...(signal ? { signal } : {}),
+                      ...(request.sdkStats
+                        ? { credentials: "omit", referrerPolicy: "no-referrer" }
+                        : {}),
+                    })
+                  : Promise.reject(new Error("Fetch is unavailable."));
               transport = pending;
               if (retryCodes) {
                 if (CUSTOMER_SDK_STATS_ENABLED)
@@ -477,7 +526,7 @@ export class Sender {
         throw new BrowserTransportError(error, response.status, retryAfterMs);
       }
       return {
-        transport: "fetch",
+        transport: useOverride ? "override" : "fetch",
         statusCode: response.status,
         result,
         ...(response.status === 206
@@ -499,8 +548,8 @@ export class Sender {
     }
   }
 
-  #rememberRedirectEndpoint(response: Response, attemptedEndpoint: string): string {
-    if (!response.redirected) return attemptedEndpoint;
+  #rememberRedirectEndpoint(response: TransportResponse, attemptedEndpoint: string): string {
+    if (!response.redirected || !response.url) return attemptedEndpoint;
 
     const redirectedEndpoint = getTrustedIngestionEndpoint(attemptedEndpoint, response.url);
     if (redirectedEndpoint !== undefined && redirectedEndpoint !== this.#endpoint) {
@@ -515,6 +564,58 @@ export class Sender {
       this.#compress = isTrustedIngestionEndpoint(redirectedEndpoint);
     }
     return response.url;
+  }
+
+  #sendOverride(
+    override: IXHROverride,
+    payload: IPayloadData,
+    unloading: boolean,
+    signal?: AbortSignal,
+  ): Promise<TransportResponse> {
+    let onAbort: (() => void) | undefined;
+    return new Promise<TransportResponse>((resolve, reject) => {
+      let settled = false;
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
+      onAbort = () => fail(new DOMException("Request aborted", "AbortError"));
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      try {
+        const returned = override.sendPOST(
+          payload,
+          (status, headers, result = "") => {
+            if (settled) return;
+            try {
+              if (status === 0) {
+                fail(new TypeError("Custom transport request failed."));
+                return;
+              }
+              if (!Number.isInteger(status) || status < 100 || status > 599) {
+                fail(new Error("Custom transport returned an invalid HTTP status."));
+                return;
+              }
+              const responseHeaders = new Headers(headers);
+              settled = true;
+              resolve({ status, headers: responseHeaders, text: () => Promise.resolve(result) });
+            } catch (error) {
+              fail(error);
+            }
+          },
+          unloading,
+        );
+        void Promise.resolve(returned).catch(fail);
+      } catch (error) {
+        fail(error);
+      }
+    }).finally(() => {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+    });
   }
 
   #sendWithBeacon(request: SendRequest, cause?: unknown): BeaconSenderResult {
