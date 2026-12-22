@@ -51,6 +51,56 @@ initialization must include an exporting pipeline for the relevant signal.
   effort; unsent Azure Monitor records are retried by the next page load in the same tab, but no
   durable offline queue exists.
 
+## Custom metric: `browser.custom_metric`
+
+Emit a single numeric measurement through the Logs API after initializing an Azure Monitor log
+pipeline:
+
+```ts
+import { logs } from "@opentelemetry/api";
+
+logs.getLogger("checkout").emit({
+  eventName: "browser.custom_metric",
+  attributes: {
+    "browser.custom_metric.name": "checkout.duration",
+    "browser.custom_metric.value": 42,
+    currency: "USD",
+  },
+});
+```
+
+| Attribute                     | Type          | Meaning                                                                 |
+| ----------------------------- | ------------- | ----------------------------------------------------------------------- |
+| `browser.custom_metric.name`  | string        | Required nonempty name; trimmed and limited to 1024 UTF-16 code units.  |
+| `browser.custom_metric.value` | finite number | One measurement, equivalent to AIJS `average` for a single observation. |
+
+Zero, negative and fractional values are supported. Each valid record becomes exactly one Azure
+Monitor `MetricData` envelope containing one `{ name, kind: 0, value }` point. Count, minimum,
+maximum and standard deviation are omitted, matching ApplicationInsights-JS single-measurement
+encoding. Repeated names remain separate points; transport batching never aggregates them.
+Names are truncated without splitting a surrogate pair. Other attributes use the existing custom
+dimension/measurement mapping, with normal resource, session, user and operation enrichment.
+Carrier name/value fields are not duplicated as custom fields.
+
+Azure Monitor percentage sampling does not discard these records or valid `browser.page_visit`
+metrics, even at `0%` or under an unsampled parent. Sampling metadata follows the configured rate
+unless a valid producer rate exists; it is not multiplied into metric values or counts. Full/zero
+local rates are omitted from the wire unless valid lower producer metadata is supplied. Queue,
+startup, filtering, shutdown and transport limits still apply. Custom/OTLP exporters see the
+original log, not an OpenTelemetry metric, and retain their own filtering policy.
+
+Malformed explicitly marked custom metrics are dropped only from the Azure branch with a safe
+diagnostic, without failing other records in the batch. Unlike AIJS's missing-name placeholder,
+a usable string name and finite numeric value are required; numeric strings are not coerced.
+Caller-supplied aggregates are not supported yet: `browser.custom_metric.sample_count`,
+`browser.custom_metric.min`, `browser.custom_metric.max` and `browser.custom_metric.std_dev` are
+reserved and cause rejection when supplied. Aggregate support awaits verification of Azure's
+stored-value semantics.
+
+These are distribution extension conventions, not stable upstream metric semantic conventions.
+Ordinary logs, numeric attributes, custom events and Web Vitals are not automatically converted.
+No `trackMetric()` alias, `MeterProvider` or `metrics.getMeter()` support is added.
+
 ## Page view: `browser.page_view`
 
 Emitted once per observed navigation: initial document load, SPA route changes and back/forward
@@ -398,13 +448,16 @@ Table names follow the [Azure Monitor telemetry data model](https://learn.micros
 | `browser.page_view`                                             | `PageViewData`                                | `pageViews` / `AppPageViews`                 |
 | Page view with all five valid performance fields                | Additional `PageviewPerformanceData` envelope | `browserTimings` / `AppBrowserTimings`       |
 | `browser.page_visit`                                            | `MetricData`, `PageVisitTime` custom metric   | `customMetrics` / `AppMetrics`               |
+| `browser.custom_metric` (unreleased, valid single measurement)  | `MetricData`, caller-named metric             | `customMetrics` / `AppMetrics`               |
 | `browser.navigation`                                            | `PageViewData`                                | `pageViews` / `AppPageViews`                 |
 | Fetch/XHR CLIENT span                                           | `RemoteDependencyData`, HTTP dependency       | `dependencies` / `AppDependencies`           |
 | `exception`, or a log with `exception.type`                     | `ExceptionData`                               | `exceptions` / `AppExceptions`               |
 | `browser.console`, or an unnamed ordinary log                   | `MessageData`                                 | `traces` / `AppTraces`                       |
 | Other named logs, including timing, click and Web Vitals events | `EventData`                                   | `customEvents` / `AppEvents`                 |
 
-Exception classification takes precedence over other log classifications. Other named events are
+An explicit `browser.custom_metric` marker takes precedence over exception attributes; it does not
+trigger exception attachments. Invalid marked metrics are dropped, not reclassified. For other
+logs, exception classification takes precedence over other log classifications. Other named events are
 custom events regardless of severity; console remains a trace message. Span events named `exception`
 export as correlated `ExceptionData`; other span events export as `MessageData` trace messages,
 with the event name as the message. They are not `EventData` custom events. Span kind controls other manual span

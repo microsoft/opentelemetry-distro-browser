@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+import { diag } from "@opentelemetry/api";
 import { ExportResultCode } from "@opentelemetry/core";
 import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +45,54 @@ function totalPropertyLength(properties: Record<string, string> | undefined): nu
 }
 
 describe("AzureMonitorLogRecordExporter", () => {
+  it("isolates malformed metrics and exports repeated measurements without mutation or aggregation", async () => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    const metric = (value: number) =>
+      createReadableLogRecord({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": "checkout.duration",
+          "browser.custom_metric.value": value,
+        },
+      });
+    const records = [
+      metric(0),
+      metric(NaN),
+      metric(-42.5),
+      createReadableLogRecord({ body: "ordinary log" }),
+    ];
+    const original = records.map((record) => ({ ...record.attributes }));
+    try {
+      expect(await exportLogs(exporter, records)).toEqual({ code: ExportResultCode.SUCCESS });
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+        "MetricData",
+        "MetricData",
+        "MessageData",
+      ]);
+      expect(envelopes.slice(0, 2).map((envelope) => envelope.data.baseData)).toEqual([
+        { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: 0 }] },
+        { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: -42.5 }] },
+      ]);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        "Custom metric dropped; expected a name and finite value without aggregate fields.",
+      );
+      expect(records.map((record) => record.attributes)).toEqual(original);
+      ingestion.requests.splice(0);
+      expect(await exportLogs(exporter, [metric(Infinity)])).toEqual({
+        code: ExportResultCode.SUCCESS,
+      });
+      expect(ingestion.requests).toEqual([]);
+    } finally {
+      await exporter.shutdown();
+    }
+  });
+
   it("falls back to HTTPS instead of exporting logs to a non-loopback HTTP endpoint", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("", { status: 200 }));
     vi.stubGlobal("fetch", fetch);

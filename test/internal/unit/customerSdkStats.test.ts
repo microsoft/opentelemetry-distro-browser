@@ -1634,6 +1634,69 @@ it.each([undefined, 0, 100])(
   },
 );
 
+it("counts valid custom metric outcomes without classifying validation rejections as drops", async () => {
+  const handle = await initialize(TEST_INSTRUMENTATION_KEY, 0);
+  logs.getLogger("customer-metrics").emit({
+    eventName: "browser.custom_metric",
+    attributes: {
+      "browser.custom_metric.name": "checkout.duration",
+      "browser.custom_metric.value": 42,
+    },
+  });
+  logs.getLogger("customer-metrics").emit({
+    eventName: "browser.custom_metric",
+    attributes: { "browser.custom_metric.name": "invalid-metric" },
+  });
+  await handle.forceFlush();
+  // The test transport also captures application metrics; totals() is for SDK Stats only.
+  expect(
+    reports
+      .flat()
+      .filter((envelope) => envelope.data.baseData.metrics[0].name === "Item_Success_Count"),
+  ).toEqual([
+    expect.objectContaining({
+      data: expect.objectContaining({
+        baseData: expect.objectContaining({
+          metrics: [expect.objectContaining({ value: 1 })],
+          properties: expect.objectContaining({ telemetryType: "CUSTOM_METRIC" }),
+        }),
+      }),
+    }),
+  ]);
+  expect(
+    reports
+      .flat()
+      .filter((envelope) => envelope.data.baseData.metrics[0].name === "Item_Dropped_Count"),
+  ).toEqual([]);
+});
+
+it.each([
+  { withSibling: false, diagnosticsThrow: false },
+  { withSibling: true, diagnosticsThrow: false },
+  { withSibling: false, diagnosticsThrow: true },
+  { withSibling: true, diagnosticsThrow: true },
+])(
+  "does not count standalone invalid metrics as drops (valid sibling: $withSibling, throwing diagnostics: $diagnosticsThrow)",
+  async ({ withSibling, diagnosticsThrow }) => {
+    const exporter = createExporter("logs");
+    if (diagnosticsThrow)
+      vi.mocked(diag.warn).mockImplementation(() => {
+        throw new Error("Diagnostic logger failed");
+      });
+    const records = [
+      createReadableLogRecord({
+        eventName: "browser.custom_metric",
+        attributes: { "browser.custom_metric.name": "invalid" },
+      }),
+    ];
+    if (withSibling) records.push(createReadableLogRecord({ body: "valid sibling" }));
+    const result = await exportAsync(exporter, records);
+    expect(result.code).toBe(ExportResultCode.SUCCESS);
+    await exporter.forceFlush();
+    expect(totals()).toEqual(withSibling ? { "Item_Success_Count:TRACE": 1 } : {});
+  },
+);
+
 it.each([false, true])(
   "does not collect stats failure diagnostics with a logs-only pipeline: %s",
   async (logsOnly) => {

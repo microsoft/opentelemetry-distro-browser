@@ -1,14 +1,15 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { context, diag, propagation, trace } from "@opentelemetry/api";
+import { context, diag, propagation, ROOT_CONTEXT, trace, TraceFlags } from "@opentelemetry/api";
 import { logs } from "@opentelemetry/api";
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AzureMonitorEnvelope } from "../../src/exporter/telemetryModels.js";
 import { AZURE_MONITOR_SAMPLE_RATE, getSamplingScore, isTraceSampled } from "../../src/sampling.js";
 import { useMicrosoftOpenTelemetry, type MicrosoftOpenTelemetryBrowser } from "../../src/index.js";
-import { createInMemoryPipeline } from "../fixtures/telemetry.js";
+import { createInMemoryPipeline, createSpanContext } from "../fixtures/telemetry.js";
+import { createMockIngestionEndpoint } from "../fixtures/azureMonitor.js";
 import { withoutSdkStats } from "../fixtures/sdkStats.js";
 
 const connectionString =
@@ -45,6 +46,172 @@ function traceIdSampledAt(percentage: number): string {
     if (isTraceSampled(traceId, percentage)) return traceId;
   }
 }
+
+it.each([undefined, 0, 25, 100])(
+  "exports distinct metric observations at sampling %s while preserving sibling logs and explicit context",
+  async (samplingPercentage) => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));
+    const pipeline = createInMemoryPipeline();
+    const parent = { ...createSpanContext(), traceFlags: TraceFlags.NONE };
+    const expLog = vi.fn(() => ({ logs: ["exception-only data"] }));
+    handle = await useMicrosoftOpenTelemetry({
+      ...pipeline.options,
+      samplingPercentage,
+      azureMonitor: { connectionString: ingestion.connectionString },
+      pageView: { enabled: false },
+      expCfg: { inclScripts: true, expLog },
+    });
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const logger = logs.getLogger("metric-integration");
+    for (const value of [0, -42.5, 42]) {
+      logger.emit({
+        eventName: "browser.custom_metric",
+        context: trace.setSpanContext(ROOT_CONTEXT, parent),
+        attributes: {
+          "browser.custom_metric.name": "checkout.duration",
+          "browser.custom_metric.value": value,
+          "exception.type": "not-an-exception",
+          tenant: "contoso",
+        },
+      });
+    }
+    logger.emit({ eventName: "ordinary.event", attributes: { value: 42 } });
+    logger.emit({
+      eventName: "browser.custom_metric",
+      attributes: { "browser.custom_metric.name": "invalid" },
+    });
+    await handle.forceFlush();
+    const metrics = ingestion.requests
+      .flatMap((request) => request.envelopes)
+      .filter((envelope) => envelope.data.baseType === "MetricData");
+    expect(metrics.map((envelope) => envelope.data.baseData)).toEqual(
+      [0, -42.5, 42].map((value) => ({
+        ver: 2,
+        metrics: [{ name: "checkout.duration", kind: 0, value }],
+        properties: { tenant: "contoso" },
+      })),
+    );
+    for (const metric of metrics) {
+      expect(metric.tags["ai.operation.id"]).toBe(parent.traceId);
+      expect(metric.tags["ai.operation.parentId"]).toBe(parent.spanId);
+      expect(metric.sampleRate).toBe(samplingPercentage === 25 ? 25 : undefined);
+    }
+    const records = pipeline.logExporter.getFinishedLogRecords();
+    expect(records).toHaveLength(5);
+    expect(expLog).not.toHaveBeenCalled();
+    expect(
+      records.every(
+        (record) =>
+          record.attributes.exceptionLog === undefined &&
+          record.attributes.exceptionScripts === undefined,
+      ),
+    ).toBe(true);
+    expect(warn).toHaveBeenCalledWith(
+      "Custom metric dropped; expected a name and finite value without aggregate fields.",
+    );
+    expect(
+      records.every((record) => record.attributes[AZURE_MONITOR_SAMPLE_RATE] === undefined),
+    ).toBe(true);
+    if (samplingPercentage === 0) {
+      expect(ingestion.requests.flatMap((request) => request.envelopes)).toHaveLength(3);
+    }
+  },
+);
+
+it("keeps bound metric loggers isolated across instances and runtime sampling updates", async () => {
+  const ingestion = createMockIngestionEndpoint();
+  vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));
+  const firstPipeline = createInMemoryPipeline();
+  handle = await useMicrosoftOpenTelemetry({
+    ...firstPipeline.options,
+    azureMonitor: { connectionString: ingestion.connectionString },
+    samplingPercentage: 0,
+    pageView: { enabled: false },
+  });
+  const firstLogger = logs.getLogger("bound-metric");
+  const secondPipeline = createInMemoryPipeline();
+  let secondLogger!: typeof firstLogger;
+  const second = await useMicrosoftOpenTelemetry({
+    ...secondPipeline.options,
+    azureMonitor: {
+      connectionString: ingestion.connectionString.replace(
+        "00000000-0000-0000-0000-000000000000",
+        "11111111-1111-1111-1111-111111111111",
+      ),
+    },
+    samplingPercentage: 100,
+    pageView: { enabled: false },
+    instrumentations: [
+      {
+        setTracerProvider() {},
+        setLoggerProvider(provider) {
+          secondLogger = provider.getLogger("bound-metric");
+        },
+        getConfig: () => ({ enabled: true }),
+        enable() {},
+        disable() {},
+      },
+    ],
+  });
+  const emit = (logger: typeof firstLogger, name: string) =>
+    logger.emit({
+      eventName: "browser.custom_metric",
+      attributes: { "browser.custom_metric.name": name, "browser.custom_metric.value": 1 },
+    });
+  try {
+    emit(firstLogger, "first.zero");
+    emit(secondLogger, "second.full");
+    await handle.updateCfg({ samplingPercentage: 25 });
+    emit(firstLogger, "first.quarter");
+    await handle.updateCfg({ samplingPercentage: 100 });
+    await Promise.all([handle.forceFlush(), second.forceFlush()]);
+    const metrics = ingestion.requests.flatMap((request) => request.envelopes);
+    expect(metrics).toHaveLength(3);
+    expect(
+      metrics.filter((metric) => metric.iKey.startsWith("0000")).map((metric) => metric.sampleRate),
+    ).toEqual([undefined, 25]);
+    expect(metrics.filter((metric) => metric.iKey.startsWith("1111"))).toHaveLength(1);
+    expect(firstPipeline.logExporter.getFinishedLogRecords()).toHaveLength(2);
+    expect(secondPipeline.logExporter.getFinishedLogRecords()).toHaveLength(1);
+  } finally {
+    await second.shutdown();
+  }
+});
+
+it("exports automatic page-visit metrics even when their page views are sampled out", async () => {
+  const ingestion = createMockIngestionEndpoint();
+  vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));
+  const originalUrl = location.href;
+  let pageReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    pageReady = resolve;
+  });
+  handle = await useMicrosoftOpenTelemetry({
+    azureMonitor: { connectionString: ingestion.connectionString },
+    samplingPercentage: 0,
+    storage: { enabled: false },
+    pageView: { autoTrackPageVisitTime: true, applyCustomLogRecordData: () => pageReady() },
+  });
+  try {
+    await ready;
+    history.pushState(null, "", `${location.pathname}${location.search}#metric-visit`);
+    await vi.waitFor(async () => {
+      await handle!.forceFlush();
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes).toHaveLength(1);
+      expect(envelopes[0].data).toMatchObject({
+        baseType: "MetricData",
+        baseData: { metrics: [{ name: "PageVisitTime", count: 1 }] },
+      });
+      expect(envelopes[0].tags["ai.operation.id"]).toBeDefined();
+      expect(envelopes[0].tags).not.toHaveProperty("ai.operation.parentId");
+    });
+  } finally {
+    await handle.shutdown();
+    history.replaceState(null, "", originalUrl);
+  }
+});
 
 it("retains a page view, child span, and correlated log with one effective rate", async () => {
   const pipeline = createInMemoryPipeline();

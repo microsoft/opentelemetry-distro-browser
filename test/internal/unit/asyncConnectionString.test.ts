@@ -125,6 +125,36 @@ it("returns before resolution and bounds traces and logs together before batchin
   }
 });
 
+it("retains metric exemption and emission-time metadata through deferred destination startup", async () => {
+  const pending = deferred();
+  const result = await start({
+    azureMonitor: { connectionString: pending.promise },
+    samplingPercentage: 0,
+  });
+  const logger = logs.getLogger("deferred-metrics");
+  const emit = (value: number) =>
+    logger.emit({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "checkout.duration",
+        "browser.custom_metric.value": value,
+      },
+    });
+  emit(1);
+  logger.emit({ body: "sampled out at zero" });
+  await result.handle.updateCfg({ samplingPercentage: 25 });
+  emit(2);
+  await result.handle.updateCfg({ samplingPercentage: 100 });
+  pending.resolve(connectionString);
+  await Promise.resolve();
+  await result.handle.forceFlush();
+  const envelopes = await result.envelopes();
+  expect(envelopes.map((envelope) => envelope.data.baseData)).toEqual(
+    [1, 2].map((value) => ({ ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value }] })),
+  );
+  expect(envelopes.map((envelope) => envelope.sampleRate)).toEqual([undefined, 25]);
+});
+
 it.each(["timeout", "rejected", "invalid"] as const)(
   "disables Azure Monitor after %s and ignores late resolution",
   async (failure) => {

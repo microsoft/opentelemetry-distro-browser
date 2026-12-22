@@ -14,6 +14,7 @@ import {
   validateSamplingPercentage,
 } from "./sampling.js";
 import { copyManagedOperationName } from "./context/operationName.js";
+import { isMetricLogRecord } from "./exporter/common.js";
 
 export interface AzureMonitorSamplingLogRecordProcessorOptions extends BrowserBatchLogRecordProcessorOptions {
   samplingPercentage: number | (() => number | undefined);
@@ -53,20 +54,28 @@ export class AzureMonitorSamplingLogRecordProcessor extends BrowserBatchLogRecor
       return;
     }
     const samplingPercentage = validateSamplingPercentage(percentage);
+    const metric = isMetricLogRecord(record);
     const spanContext = record.spanContext;
     const correlated = !!spanContext && isSpanContextValid(spanContext);
-    const sampled = correlated
-      ? isTraceSampled(spanContext.traceId, samplingPercentage)
-      : samplingPercentage === 100 ||
-        (samplingPercentage !== 0 && this.random() * 100 < samplingPercentage);
+    const sampled =
+      metric ||
+      (correlated
+        ? isTraceSampled(spanContext.traceId, samplingPercentage)
+        : samplingPercentage === 100 ||
+          (samplingPercentage !== 0 && this.random() * 100 < samplingPercentage));
     if (!sampled) return;
 
     const currentSampleRate = record.attributes[AZURE_MONITOR_SAMPLE_RATE];
-    const effectiveSampleRate = getEffectiveSampleRate(
-      currentSampleRate,
-      samplingPercentage,
-      !correlated,
-    );
+    // AIJS exempts MetricData from sampling but still stamps the configured rate unless a
+    // producer supplied one. Do not combine weights for observations that were never sampled.
+    const effectiveSampleRate = metric
+      ? typeof currentSampleRate === "number" &&
+        Number.isFinite(currentSampleRate) &&
+        currentSampleRate > 0 &&
+        currentSampleRate <= 100
+        ? currentSampleRate
+        : samplingPercentage || 100
+      : getEffectiveSampleRate(currentSampleRate, samplingPercentage, !correlated);
     if (effectiveSampleRate < 100 && currentSampleRate !== effectiveSampleRate) {
       const azureRecord = Object.create(record, {
         attributes: {
