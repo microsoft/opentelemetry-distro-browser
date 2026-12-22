@@ -3,6 +3,7 @@
 
 import type { Attributes, HrTime, SpanContext } from "@opentelemetry/api";
 import { SDK_INFO } from "@opentelemetry/core";
+import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import {
   ATTR_SERVICE_VERSION,
   ATTR_TELEMETRY_SDK_VERSION,
@@ -22,11 +23,24 @@ import {
   ATTR_USER_ID,
 } from "../user/constants.js";
 import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
-import { MaxPropertyLengths } from "./constants.js";
+import { EVENT_CUSTOM_METRIC, EXCEPTION_TYPE, MaxPropertyLengths } from "./constants.js";
 
 let unloadingCount = 0;
 let textDecoder: TextDecoder | undefined;
 let textEncoder: TextEncoder | undefined;
+
+/** Includes marked custom metrics so invalid input reaches export-time validation, not sampling. */
+export function isMetricLogRecord(record: ReadableLogRecord): boolean {
+  if (record.eventName === EVENT_CUSTOM_METRIC) return true;
+  const duration = record.attributes["browser.page_visit.duration"];
+  return (
+    record.eventName === "browser.page_visit" &&
+    !record.attributes[EXCEPTION_TYPE] &&
+    typeof duration === "number" &&
+    Number.isFinite(duration) &&
+    duration >= 0
+  );
+}
 
 export function isUnloading(): boolean {
   return unloadingCount > 0;

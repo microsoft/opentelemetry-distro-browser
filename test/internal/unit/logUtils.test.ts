@@ -10,6 +10,7 @@ import { MaxPropertyLengths, MAX_BEACON_BODY_SIZE } from "../../../src/exporter/
 import type { ExceptionData, PageViewData } from "../../../src/exporter/telemetryModels.js";
 import {
   createExceptionDetails,
+  logItemType,
   logToEnvelope,
   logToEnvelopes,
 } from "../../../src/exporter/logUtils.js";
@@ -28,6 +29,119 @@ const pageViewDiagnostics = {
 };
 
 describe("Azure Monitor log envelope mapping", () => {
+  // AIJS v3.4.5 Metric/MetricEnvelopeCreator: average is forwarded as value, kind is 0,
+  // and absent count/min/max/stdDev are omitted, not synthesized from interface defaults.
+  it.each([0, -42, 42.5])("maps a custom measurement %s to exactly one metric point", (value) => {
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "  checkout.duration  ",
+        "browser.custom_metric.value": value,
+        "exception.type": "not-an-exception",
+        "session.id": "metric-session",
+        "enduser.id": "metric-user",
+        [AZURE_MONITOR_SAMPLE_RATE]: 25,
+        currency: "USD",
+        items: 2,
+      },
+    });
+    const attributes = { ...record.attributes };
+    setManagedOperationName(record, "Checkout");
+    const envelopes = logToEnvelopes(record, instrumentationKey);
+
+    expect(logItemType(record)).toBe("CUSTOM_METRIC");
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({
+      name: "Microsoft.ApplicationInsights.Metric",
+      iKey: instrumentationKey,
+      time: "2025-01-01T00:00:00.000Z",
+      sampleRate: 25,
+      tags: {
+        "ai.operation.id": record.spanContext?.traceId,
+        "ai.operation.parentId": record.spanContext?.spanId,
+        "ai.operation.name": "Checkout",
+        "ai.session.id": "metric-session",
+        "ai.user.authUserId": "metric-user",
+        "ai.cloud.role": "browser-store",
+      },
+    });
+    expect(envelopes[0].data).toEqual({
+      baseType: "MetricData",
+      baseData: {
+        ver: 2,
+        metrics: [{ name: "checkout.duration", kind: 0, value }],
+        properties: { currency: "USD" },
+        measurements: { items: 2 },
+      },
+    });
+    expect(record.attributes).toEqual(attributes);
+  });
+
+  it("trims and bounds metric names using the AIJS 1024-character limit without splitting surrogates", () => {
+    const envelope = logToEnvelope(
+      makeLog({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": ` ${"n".repeat(1023)}😀tail `,
+          "browser.custom_metric.value": 1,
+          dimension: "x".repeat(9000),
+        },
+      }),
+      instrumentationKey,
+    );
+    expect(envelope.data.baseData).toMatchObject({
+      metrics: [{ name: "n".repeat(1023), kind: 0, value: 1 }],
+      properties: { dimension: "x".repeat(8192) },
+    });
+  });
+
+  it.each([
+    { "browser.custom_metric.name": undefined },
+    { "browser.custom_metric.name": "" },
+    { "browser.custom_metric.name": " \t\n " },
+    { "browser.custom_metric.name": 42 },
+    { "browser.custom_metric.name": ["metric"] },
+    ...[undefined, NaN, Infinity, -Infinity, "42", false, [42]].map((value) => ({
+      "browser.custom_metric.value": value,
+    })),
+    ...["sample_count", "min", "max", "std_dev"].map((field) => ({
+      [`browser.custom_metric.${field}`]: 1,
+    })),
+  ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "checkout.duration",
+        "browser.custom_metric.value": 42,
+        ...attributes,
+      },
+    });
+    expect(logToEnvelopes(record, instrumentationKey)).toEqual([]);
+  });
+
+  it.each([undefined, "ordinary.event", "browser.web_vital", "browser.console"])(
+    "does not convert numeric fields or a metric name without the explicit marker (%s)",
+    (eventName) => {
+      const envelope = logToEnvelope(
+        makeLog({
+          eventName,
+          attributes: {
+            "browser.custom_metric.name": "checkout.duration",
+            "browser.custom_metric.value": 42,
+          },
+        }),
+        instrumentationKey,
+      );
+      expect(envelope.data.baseType).toBe(
+        eventName && eventName !== "browser.console" ? "EventData" : "MessageData",
+      );
+      expect(envelope.data.baseData.properties).toEqual({
+        "browser.custom_metric.name": "checkout.duration",
+      });
+      expect(envelope.data.baseData.measurements).toEqual({ "browser.custom_metric.value": 42 });
+    },
+  );
+
   it("maps service.version to application context", () => {
     const envelope = logToEnvelope(
       makeLog({

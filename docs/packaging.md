@@ -151,6 +151,12 @@ inline snippet nor the CDN bundles include these optional loader steps. These ce
 measured production minified, gzip, and Brotli output, with
 a small allowance for build variation. The blocking size gates remain enabled.
 
+The root and SDK browser budgets include explicit single-measurement metric log conversion and
+the metric sampling exemption. This adds about 1 kB minified and 0.3 kB gzip to the production SDK
+without adding dependencies; instrumentation and debug budgets are unchanged.
+The snippet's Brotli allowance includes variation in the embedded SDK integrity hash; its raw
+and gzip limits are unchanged.
+
 Click Analytics is available only through the npm instrumentations entry, including its factory and
 behavior validators. Its implementation remains a lazy npm chunk; neither the root SDK nor either
 CDN bundle family imports it. The size report measures the Click Analytics factory and its async

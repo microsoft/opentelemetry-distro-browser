@@ -150,6 +150,16 @@ it("delivers page views, spans, logs and exceptions from the npm build to ingest
       body: runId,
       attributes: { "test.run_id": runId },
     });
+    for (const value of [0, 42]) {
+      logs.getLogger("e2e-ingestion").emit({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": "e2e.checkout.duration",
+          "browser.custom_metric.value": value,
+          "test.run_id": runId,
+        },
+      });
+    }
   });
   span.recordException(new Error(`e2e exception ${runId}`));
   span.end();
@@ -161,6 +171,7 @@ it("delivers page views, spans, logs and exceptions from the npm build to ingest
     pageView,
     ["RemoteDependencyData", named("e2e.span", runId)],
     ["EventData", named("e2e.event", runId)],
+    ["MetricData", hasRunId(runId)],
     [
       "ExceptionData",
       (baseData) =>
@@ -169,7 +180,47 @@ it("delivers page views, spans, logs and exceptions from the npm build to ingest
         ) === true,
     ],
   ]);
+  expect(
+    results
+      .flatMap((result) => result.envelopes)
+      .filter(
+        (envelope) =>
+          envelope.data.baseType === "MetricData" && hasRunId(runId)(envelope.data.baseData),
+      )
+      .map((envelope) => envelope.data.baseData.metrics),
+  ).toEqual([
+    [{ name: "e2e.checkout.duration", kind: 0, value: 0 }],
+    [{ name: "e2e.checkout.duration", kind: 0, value: 42 }],
+  ]);
 });
+
+it.each([0, 25])(
+  "ingests metric measurements independently of %s percent sampling",
+  async (samplingPercentage) => {
+    const results = captureIngestion();
+    const runId = crypto.randomUUID();
+    const telemetry = track(
+      await (
+        await import(/* @vite-ignore */ new URL("../../dist/esm/index.js", import.meta.url).href)
+      ).useMicrosoftOpenTelemetry({
+        azureMonitor: { connectionString },
+        samplingPercentage,
+        pageView: { enabled: false },
+      }),
+    );
+    logs.getLogger("e2e-metric-sampling").emit({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "e2e.sampled.metric",
+        "browser.custom_metric.value": 42,
+        "test.run_id": runId,
+      },
+    });
+    await telemetry.forceFlush();
+    await telemetry.shutdown();
+    expectAccepted(results, [["MetricData", hasRunId(runId)]]);
+  },
+);
 
 it("delivers telemetry from the minified CDN bundle to ingestion", async () => {
   const results = captureIngestion();
@@ -192,6 +243,7 @@ it("delivers telemetry from the minified CDN bundle to ingestion", async () => {
         OpenTelemetry: {
           useMicrosoftOpenTelemetry: typeof useMicrosoftOpenTelemetry;
           trace: typeof trace;
+          logs: typeof logs;
         };
       };
     }
@@ -205,9 +257,21 @@ it("delivers telemetry from the minified CDN bundle to ingestion", async () => {
     .getTracer("e2e-cdn")
     .startSpan("e2e.cdn.span", { attributes: { "test.run_id": runId } })
     .end();
+  OpenTelemetry.logs.getLogger("e2e-cdn").emit({
+    eventName: "browser.custom_metric",
+    attributes: {
+      "browser.custom_metric.name": "e2e.cdn.metric",
+      "browser.custom_metric.value": 42,
+      "test.run_id": runId,
+    },
+  });
   await telemetry.forceFlush();
   await telemetry.shutdown();
 
   expect(errors, "export diagnostics").toEqual([]);
-  expectAccepted(results, [pageView, ["RemoteDependencyData", named("e2e.cdn.span", runId)]]);
+  expectAccepted(results, [
+    pageView,
+    ["RemoteDependencyData", named("e2e.cdn.span", runId)],
+    ["MetricData", hasRunId(runId)],
+  ]);
 });

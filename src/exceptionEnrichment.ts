@@ -6,6 +6,7 @@ import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
 import type { SpanProcessor } from "@opentelemetry/sdk-trace";
 import { truncateCustomDimensions, truncateToLength } from "./exporter/common.js";
 import { getUtf8Size } from "./exporter/logUtils.js";
+import { EVENT_CUSTOM_METRIC } from "./exporter/constants.js";
 import { redactUrl } from "./shared/urlRedaction.js";
 import type { MicrosoftOpenTelemetryBrowserExceptionOptions } from "./types.js";
 
@@ -135,6 +136,7 @@ export function createExceptionEnrichment(
   return {
     enabled: () => false,
     onEmit(record) {
+      if (record.eventName === EVENT_CUSTOM_METRIC) return;
       if (record.eventName === "exception" || record.attributes["exception.type"]) {
         record.setAttributes(attachments(record.attributes));
       }

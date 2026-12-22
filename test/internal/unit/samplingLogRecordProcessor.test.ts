@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { TraceFlags, type SpanContext } from "@opentelemetry/api";
+import { diag, TraceFlags, type SpanContext } from "@opentelemetry/api";
 import {
   InMemoryLogRecordExporter,
   LoggerProvider,
@@ -82,6 +82,109 @@ async function exportRecords(
 }
 
 describe("AzureMonitorSamplingLogRecordProcessor", () => {
+  it.each([0, 0.000001, 25, 100])(
+    "exempts custom and page-visit metrics from every sampling decision at %s percent",
+    async (samplingPercentage) => {
+      const records = [sampledContext, unsampledContext, undefined].flatMap((spanContext) =>
+        ["browser.custom_metric", "browser.page_visit"].map((eventName) => {
+          const record = makeRecord(spanContext);
+          record.setEventName(eventName);
+          record.setAttributes(
+            eventName === "browser.custom_metric"
+              ? {
+                  "browser.custom_metric.name": "checkout.duration",
+                  "browser.custom_metric.value": -42.5,
+                }
+              : { "browser.page_visit.duration": 42 },
+          );
+          return record;
+        }),
+      );
+      const random = vi.fn(() => 1);
+      const exported = await exportRecords(samplingPercentage, records, random);
+      expect(exported).toHaveLength(6);
+      expect(random).not.toHaveBeenCalled();
+      for (const record of exported) {
+        expect(record.attributes[AZURE_MONITOR_SAMPLE_RATE]).toBe(
+          samplingPercentage > 0 && samplingPercentage < 100 ? samplingPercentage : undefined,
+        );
+      }
+      expect(
+        records.every((record) => record.attributes[AZURE_MONITOR_SAMPLE_RATE] === undefined),
+      ).toBe(true);
+    },
+  );
+
+  it.each([20, 75, 100])(
+    "preserves producer metric rate %s without combining sampling weights",
+    async (rate) => {
+      const record = makeRecord();
+      record.setEventName("browser.custom_metric");
+      record.setAttributes({
+        "browser.custom_metric.name": "metric",
+        "browser.custom_metric.value": 1,
+        [AZURE_MONITOR_SAMPLE_RATE]: rate,
+      });
+      const [exported] = await exportRecords(25, [record]);
+      expect(exported).toBe(record);
+      expect(exported.attributes[AZURE_MONITOR_SAMPLE_RATE]).toBe(rate);
+    },
+  );
+
+  it("forwards invalid marked metrics for exporter validation while still sampling page-visit exceptions", async () => {
+    const invalid = makeRecord();
+    invalid.setEventName("browser.custom_metric");
+    invalid.setAttributes({
+      "browser.custom_metric.name": "invalid",
+      "browser.custom_metric.value": NaN,
+    });
+    const exception = makeRecord();
+    exception.setEventName("browser.page_visit");
+    exception.setAttributes({ "browser.page_visit.duration": 1, "exception.type": "Error" });
+    expect(await exportRecords(0, [invalid, exception])).toEqual([invalid]);
+  });
+
+  it("preserves metric filtering, queue bounds, operation names and post-shutdown checks", async () => {
+    const exporter = new InMemoryLogRecordExporter();
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const processor = new AzureMonitorSamplingLogRecordProcessor({
+      exporter,
+      samplingPercentage: 25,
+      maxQueueSize: 1,
+      maxExportBatchSize: 1,
+      shouldCollect: (record) => record.body !== "filtered",
+    });
+    const makeMetric = (body: string) => {
+      const record = makeRecord();
+      record.setEventName("browser.custom_metric");
+      record.setBody(body);
+      record.setAttributes({
+        "browser.custom_metric.name": "metric",
+        "browser.custom_metric.value": 1,
+      });
+      setManagedOperationName(record, "Checkout");
+      return record;
+    };
+    try {
+      processor.onEmit(makeMetric("filtered"));
+      processor.onEmit(makeMetric("first"));
+      processor.onEmit(makeMetric("second"));
+      processor.onEmit(makeMetric("overflow"));
+      await processor.forceFlush();
+      const exported = exporter.getFinishedLogRecords();
+      expect(exported.map((record) => record.body)).toEqual(["first", "second"]);
+      expect(exported.every((record) => getManagedOperationName(record) === "Checkout")).toBe(true);
+      expect(warn).toHaveBeenCalledExactlyOnceWith("Log queue full; dropping records");
+      await processor.shutdown();
+      processor.onEmit(makeMetric("after-shutdown"));
+      await processor.forceFlush();
+      expect(exporter.getFinishedLogRecords()).toEqual([]);
+    } finally {
+      await processor.shutdown();
+      warn.mockRestore();
+    }
+  });
+
   it("preserves attributes added by later processors without sharing sampling metadata", async () => {
     const exporter = new InMemoryLogRecordExporter();
     const sampling = new AzureMonitorSamplingLogRecordProcessor(

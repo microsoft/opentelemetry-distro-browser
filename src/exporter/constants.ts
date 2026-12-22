@@ -36,4 +36,8 @@ export const EXCEPTION_TYPE = "exception.type";
 export const NAVIGATION_DURATION = "browser.navigation.duration";
 export const NAVIGATION_EVENT_NAME = "browser.navigation";
 
+export const EVENT_CUSTOM_METRIC = "browser.custom_metric";
+export const ATTR_CUSTOM_METRIC_NAME = "browser.custom_metric.name";
+export const ATTR_CUSTOM_METRIC_VALUE = "browser.custom_metric.value";
+
 export const DEFAULT_LOG_MESSAGE = "n/a";
