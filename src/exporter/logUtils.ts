@@ -36,6 +36,9 @@ import {
   truncateToLength,
 } from "./common.js";
 import {
+  ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
   ATTR_CUSTOM_METRIC_NAME,
   ATTR_CUSTOM_METRIC_VALUE,
   EVENT_CUSTOM_METRIC,
@@ -65,12 +68,10 @@ import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
 import { getManagedOperationName } from "../context/operationName.js";
 import type { ItemType } from "./customerSdkStats.js";
 
-// Reserved until caller-supplied aggregate ingestion semantics have been verified.
 const CUSTOM_METRIC_AGGREGATE_ATTRIBUTES = [
-  "browser.custom_metric.sample_count",
-  "browser.custom_metric.min",
-  "browser.custom_metric.max",
-  "browser.custom_metric.std_dev",
+  ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
 ] as const;
 
 const promotedLogAttributes = /* @__PURE__ */ new Set([
@@ -89,6 +90,7 @@ const promotedMetricAttributes = /* @__PURE__ */ new Set([
   AZURE_MONITOR_SAMPLE_RATE,
   ATTR_CUSTOM_METRIC_NAME,
   ATTR_CUSTOM_METRIC_VALUE,
+  ...CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
 ]);
 const promotedPageVisitAttributes = /* @__PURE__ */ new Set([
   EXCEPTION_MESSAGE,
@@ -436,6 +438,7 @@ export function logToEnvelope(
   logRecord: ReadableLogRecord,
   instrumentationKey: string,
 ): AzureMonitorEnvelope<MessageData | ExceptionData | PageViewData | CustomEventData | MetricData> {
+  const itemType = logItemType(logRecord);
   const customFields = mapAttributes(
     logRecord.attributes,
     logRecord.eventName === EVENT_CUSTOM_METRIC
@@ -446,6 +449,7 @@ export function logToEnvelope(
           ? promotedPageVisitAttributes
           : promotedLogAttributes,
     true,
+    itemType !== "CUSTOM_METRIC",
   );
   const sampleRate = getSampleRate(logRecord.attributes);
   const tags = createTags(
@@ -461,7 +465,6 @@ export function logToEnvelope(
   const visitDuration = logRecord.attributes["browser.page_visit.duration"];
   let baseType: AzureMonitorEnvelope["data"]["baseType"];
   let baseData: MessageData | ExceptionData | PageViewData | CustomEventData | MetricData;
-  const itemType = logItemType(logRecord);
 
   if (itemType === "EXCEPTION") {
     baseType = "ExceptionData";
@@ -539,9 +542,12 @@ export function logToEnvelope(
           ),
           kind: 0,
           value: logRecord.attributes[ATTR_CUSTOM_METRIC_VALUE] as number,
+          count: logRecord.attributes[ATTR_CUSTOM_METRIC_COUNT] as number | undefined,
+          min: logRecord.attributes[ATTR_CUSTOM_METRIC_MIN] as number | undefined,
+          max: logRecord.attributes[ATTR_CUSTOM_METRIC_MAX] as number | undefined,
         },
       ],
-      ...customFields,
+      properties: customFields.properties,
     };
   } else if (itemType === "CUSTOM_METRIC" && typeof visitDuration === "number") {
     const pageUrl = logRecord.attributes[URL_FULL];
@@ -558,7 +564,6 @@ export function logToEnvelope(
           max: visitDuration,
         },
       ],
-      ...customFields,
       properties: truncateCustomDimensions({
         ...customFields.properties,
         PageName: serializeAttribute(logRecord.attributes[ATTR_PAGE_VIEW_NAME] ?? ""),
@@ -608,17 +613,23 @@ export function appendLogEnvelopes(
   if (logRecord.eventName === EVENT_CUSTOM_METRIC) {
     const name = logRecord.attributes[ATTR_CUSTOM_METRIC_NAME];
     const value = logRecord.attributes[ATTR_CUSTOM_METRIC_VALUE];
+    const count = logRecord.attributes[ATTR_CUSTOM_METRIC_COUNT];
     if (
       typeof name !== "string" ||
       name.trim().length === 0 ||
-      typeof value !== "number" ||
       !Number.isFinite(value) ||
-      CUSTOM_METRIC_AGGREGATE_ATTRIBUTES.some((key) => logRecord.attributes[key] !== undefined)
+      CUSTOM_METRIC_AGGREGATE_ATTRIBUTES.some((key) => {
+        const attribute = logRecord.attributes[key];
+        return attribute !== undefined && !Number.isFinite(attribute);
+      }) ||
+      (count !== undefined &&
+        (!Number.isInteger(count) ||
+          (count as number) <= 0 ||
+          (count as number) > 2_147_483_647)) ||
+      logRecord.attributes["browser.custom_metric.std_dev"] !== undefined
     ) {
       try {
-        diag.warn(
-          "Custom metric dropped; expected a name and finite value without aggregate fields.",
-        );
+        diag.warn("Custom metric dropped; invalid fields.");
       } catch {
         // Application diagnostic loggers must not turn validation rejection into a batch failure.
       }

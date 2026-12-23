@@ -43,6 +43,8 @@ describe("Azure Monitor log envelope mapping", () => {
         [AZURE_MONITOR_SAMPLE_RATE]: 25,
         currency: "USD",
         items: 2,
+        zero: 0,
+        adjustment: -2.5,
       },
     });
     const attributes = { ...record.attributes };
@@ -70,10 +72,10 @@ describe("Azure Monitor log envelope mapping", () => {
       baseData: {
         ver: 2,
         metrics: [{ name: "checkout.duration", kind: 0, value }],
-        properties: { currency: "USD" },
-        measurements: { items: 2 },
+        properties: { currency: "USD", items: "2", zero: "0", adjustment: "-2.5" },
       },
     });
+    expect(envelopes[0].data.baseData).not.toHaveProperty("measurements");
     expect(record.attributes).toEqual(attributes);
   });
 
@@ -96,6 +98,44 @@ describe("Azure Monitor log envelope mapping", () => {
   });
 
   it.each([
+    { fields: {}, point: {} },
+    { fields: { sample_count: 4 }, point: { count: 4 } },
+    { fields: { sample_count: 2_147_483_647 }, point: { count: 2_147_483_647 } },
+    { fields: { sample_count: 1, min: 100, max: 100 }, point: { count: 1, min: 100, max: 100 } },
+    { fields: { sample_count: 4, min: 10, max: 40 }, point: { count: 4, min: 10, max: 40 } },
+    { fields: { min: -2.5, max: 100 }, point: { min: -2.5, max: 100 } },
+    { fields: { min: 0 }, point: { min: 0 } },
+    { fields: { max: 100 }, point: { max: 100 } },
+    { fields: { min: 0, max: 0 }, point: { min: 0, max: 0 } },
+  ])(
+    "maps supplied aggregate fields without changing the total or adding defaults: $fields",
+    ({ fields, point }) => {
+      const record = makeLog({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": "batch.total",
+          "browser.custom_metric.value": 100,
+          ...Object.fromEntries(
+            Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+          ),
+          items: 2,
+        },
+      });
+      const original = { ...record.attributes };
+      const [envelope] = logToEnvelopes(record, instrumentationKey);
+      expect(JSON.parse(JSON.stringify(envelope.data))).toEqual({
+        baseType: "MetricData",
+        baseData: {
+          ver: 2,
+          metrics: [{ name: "batch.total", kind: 0, value: 100, ...point }],
+          properties: { items: "2" },
+        },
+      });
+      expect(record.attributes).toEqual(original);
+    },
+  );
+
+  it.each([
     { "browser.custom_metric.name": undefined },
     { "browser.custom_metric.name": "" },
     { "browser.custom_metric.name": " \t\n " },
@@ -104,9 +144,15 @@ describe("Azure Monitor log envelope mapping", () => {
     ...[undefined, NaN, Infinity, -Infinity, "42", false, [42]].map((value) => ({
       "browser.custom_metric.value": value,
     })),
-    ...["sample_count", "min", "max", "std_dev"].map((field) => ({
-      [`browser.custom_metric.${field}`]: 1,
+    ...["sample_count", "min", "max"].flatMap((field) =>
+      [NaN, Infinity, -Infinity, "4", false, [4]].map((value) => ({
+        [`browser.custom_metric.${field}`]: value,
+      })),
+    ),
+    ...[0, -1, 1.5, 2_147_483_648].map((value) => ({
+      "browser.custom_metric.sample_count": value,
     })),
+    { "browser.custom_metric.std_dev": 1 },
   ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {
     const record = makeLog({
       eventName: "browser.custom_metric",
@@ -533,10 +579,11 @@ describe("Azure Monitor log envelope mapping", () => {
             PageName: "Previous page",
             PageUrl: "https://example.test/previous?token=REDACTED",
             custom: "kept",
+            itemCount: "3",
           },
-          measurements: { itemCount: 3 },
         },
       });
+      expect(envelope.data.baseData).not.toHaveProperty("measurements");
       expect(record.attributes).toEqual(originalAttributes);
     },
   );

@@ -195,7 +195,7 @@ it("delivers page views, spans, logs and exceptions from the npm build to ingest
 });
 
 it.each([0, 25])(
-  "ingests metric measurements independently of %s percent sampling",
+  "ingests measurements and aggregate totals independently of %s percent sampling",
   async (samplingPercentage) => {
     const results = captureIngestion();
     const runId = crypto.randomUUID();
@@ -214,11 +214,38 @@ it.each([0, 25])(
         "browser.custom_metric.name": "e2e.sampled.metric",
         "browser.custom_metric.value": 42,
         "test.run_id": runId,
+        items: 2,
+      },
+    });
+    logs.getLogger("e2e-metric-sampling").emit({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "e2e.aggregate.total",
+        "browser.custom_metric.value": 100,
+        "browser.custom_metric.sample_count": 4,
+        "browser.custom_metric.min": 10,
+        "browser.custom_metric.max": 40,
+        "test.run_id": runId,
+        items: 2,
       },
     });
     await telemetry.forceFlush();
     await telemetry.shutdown();
     expectAccepted(results, [["MetricData", hasRunId(runId)]]);
+    const metrics = results
+      .flatMap((result) => result.envelopes)
+      .filter(
+        (envelope) =>
+          envelope.data.baseType === "MetricData" && hasRunId(runId)(envelope.data.baseData),
+      );
+    expect(metrics.map((envelope) => envelope.data.baseData.metrics)).toEqual([
+      [{ name: "e2e.sampled.metric", kind: 0, value: 42 }],
+      [{ name: "e2e.aggregate.total", kind: 0, value: 100, count: 4, min: 10, max: 40 }],
+    ]);
+    for (const metric of metrics) {
+      expect(metric.data.baseData.properties).toEqual({ "test.run_id": runId, items: "2" });
+      expect(metric.data.baseData).not.toHaveProperty("measurements");
+    }
   },
 );
 
@@ -261,8 +288,12 @@ it("delivers telemetry from the minified CDN bundle to ingestion", async () => {
     eventName: "browser.custom_metric",
     attributes: {
       "browser.custom_metric.name": "e2e.cdn.metric",
-      "browser.custom_metric.value": 42,
+      "browser.custom_metric.value": 100,
+      "browser.custom_metric.sample_count": 4,
+      "browser.custom_metric.min": 10,
+      "browser.custom_metric.max": 40,
       "test.run_id": runId,
+      items: 2,
     },
   });
   await telemetry.forceFlush();
@@ -274,4 +305,15 @@ it("delivers telemetry from the minified CDN bundle to ingestion", async () => {
     ["RemoteDependencyData", named("e2e.cdn.span", runId)],
     ["MetricData", hasRunId(runId)],
   ]);
+  const metric = results
+    .flatMap((result) => result.envelopes)
+    .find(
+      (envelope) =>
+        envelope.data.baseType === "MetricData" && hasRunId(runId)(envelope.data.baseData),
+    );
+  expect(metric?.data.baseData).toEqual({
+    ver: 2,
+    metrics: [{ name: "e2e.cdn.metric", kind: 0, value: 100, count: 4, min: 10, max: 40 }],
+    properties: { "test.run_id": runId, items: "2" },
+  });
 });
