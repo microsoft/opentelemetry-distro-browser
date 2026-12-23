@@ -28,6 +28,8 @@ import {
   ATTR_CUSTOM_METRIC_NAME,
   ATTR_CUSTOM_METRIC_VALUE,
   ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
   CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
   EVENT_CUSTOM_METRIC,
   EXCEPTION_TYPE,
@@ -58,6 +60,8 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
     const name = attributes[ATTR_CUSTOM_METRIC_NAME];
     const value = attributes[ATTR_CUSTOM_METRIC_VALUE];
     const count = attributes[ATTR_CUSTOM_METRIC_COUNT];
+const min = attributes[ATTR_CUSTOM_METRIC_MIN];
+const max = attributes[ATTR_CUSTOM_METRIC_MAX];
     if (
       !isNonEmptyString(name) ||
       !name.trim() ||
@@ -66,6 +70,7 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
         const attribute = attributes[key];
         return attribute !== undefined && !Number.isFinite(attribute);
       }) ||
+      (typeof min === "number" && typeof max === "number" && min > max) ||
       (count !== undefined &&
         (!Number.isInteger(count) ||
           (count as number) <= 0 ||
