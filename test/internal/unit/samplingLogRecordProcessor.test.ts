@@ -131,7 +131,7 @@ describe("AzureMonitorSamplingLogRecordProcessor", () => {
     },
   );
 
-  it("forwards invalid marked metrics for exporter validation while still sampling page-visit exceptions", async () => {
+  it("rejects invalid marked metrics before queueing while still sampling page-visit exceptions", async () => {
     const invalid = makeRecord();
     invalid.setEventName("browser.custom_metric");
     invalid.setAttributes({
@@ -141,8 +141,48 @@ describe("AzureMonitorSamplingLogRecordProcessor", () => {
     const exception = makeRecord();
     exception.setEventName("browser.page_visit");
     exception.setAttributes({ "browser.page_visit.duration": 1, "exception.type": "Error" });
-    expect(await exportRecords(0, [invalid, exception])).toEqual([invalid]);
+    expect(await exportRecords(0, [invalid, exception])).toEqual([]);
   });
+
+  it.each([undefined, 0, 25, 100])(
+    "does not let malformed metrics fill the log queue at sampling %s",
+    async (samplingPercentage) => {
+      const exporter = new InMemoryLogRecordExporter();
+      const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+      const processor = new AzureMonitorSamplingLogRecordProcessor({
+        exporter,
+        samplingPercentage: () => samplingPercentage,
+        maxQueueSize: 1,
+        maxExportBatchSize: 1,
+      });
+      try {
+        for (let index = 0; index < 3; index++) {
+          const invalid = makeRecord();
+          invalid.setEventName("browser.custom_metric");
+          invalid.setAttribute("browser.custom_metric.name", "invalid");
+          processor.onEmit(invalid);
+        }
+        const valid = makeRecord();
+        valid.setEventName("browser.custom_metric");
+        valid.setAttributes({
+          "browser.custom_metric.name": "retained",
+          "browser.custom_metric.value": 100,
+          "browser.custom_metric.sample_count": 4,
+        });
+        processor.onEmit(valid);
+        await processor.forceFlush();
+        expect(exporter.getFinishedLogRecords()).toHaveLength(1);
+        expect(exporter.getFinishedLogRecords()[0].attributes["browser.custom_metric.name"]).toBe(
+          "retained",
+        );
+        expect(warn).not.toHaveBeenCalledWith("Log queue full; dropping records");
+        expect(warn).toHaveBeenCalledTimes(3);
+      } finally {
+        await processor.shutdown();
+        warn.mockRestore();
+      }
+    },
+  );
 
   it("preserves metric filtering, queue bounds, operation names and post-shutdown checks", async () => {
     const exporter = new InMemoryLogRecordExporter();

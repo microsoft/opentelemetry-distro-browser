@@ -42,5 +42,10 @@ export const ATTR_CUSTOM_METRIC_VALUE = "browser.custom_metric.value";
 export const ATTR_CUSTOM_METRIC_COUNT = "browser.custom_metric.sample_count";
 export const ATTR_CUSTOM_METRIC_MIN = "browser.custom_metric.min";
 export const ATTR_CUSTOM_METRIC_MAX = "browser.custom_metric.max";
+export const CUSTOM_METRIC_AGGREGATE_ATTRIBUTES = [
+  ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
+] as const;
 
 export const DEFAULT_LOG_MESSAGE = "n/a";

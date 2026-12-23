@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import type { Attributes, HrTime, SpanContext } from "@opentelemetry/api";
+import { diag, type Attributes, type HrTime, type SpanContext } from "@opentelemetry/api";
 import { SDK_INFO } from "@opentelemetry/core";
 import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import {
@@ -15,6 +15,7 @@ import {
 import { OPENTELEMETRY_BROWSER_VERSION } from "../shared/constants.js";
 import { isNonEmptyString, selectNonEmptyString } from "../shared/isNonEmptyString.js";
 import { isPageContext } from "../shared/pageOperationContext.js";
+import { reportWithoutTelemetry } from "../shared/globalOwnership.js";
 import type { AzureMonitorBaseData, AzureMonitorEnvelope } from "./telemetryModels.js";
 import {
   ATTR_ENDUSER_ID,
@@ -23,13 +24,21 @@ import {
   ATTR_USER_ID,
 } from "../user/constants.js";
 import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
-import { EVENT_CUSTOM_METRIC, EXCEPTION_TYPE, MaxPropertyLengths } from "./constants.js";
+import {
+  ATTR_CUSTOM_METRIC_NAME,
+  ATTR_CUSTOM_METRIC_VALUE,
+  ATTR_CUSTOM_METRIC_COUNT,
+  CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
+  EVENT_CUSTOM_METRIC,
+  EXCEPTION_TYPE,
+  MaxPropertyLengths,
+} from "./constants.js";
 
 let unloadingCount = 0;
 let textDecoder: TextDecoder | undefined;
 let textEncoder: TextEncoder | undefined;
 
-/** Includes marked custom metrics so invalid input reaches export-time validation, not sampling. */
+/** Recognizes metric records before applying percentage sampling. */
 export function isMetricLogRecord(record: ReadableLogRecord): boolean {
   if (record.eventName === EVENT_CUSTOM_METRIC) return true;
   const duration = record.attributes["browser.page_visit.duration"];
@@ -40,6 +49,38 @@ export function isMetricLogRecord(record: ReadableLogRecord): boolean {
     Number.isFinite(duration) &&
     duration >= 0
   );
+}
+
+/** Rejects malformed marked metrics at Azure Monitor queue and export boundaries only. */
+export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
+  if (record.eventName === EVENT_CUSTOM_METRIC) {
+    const attributes = record.attributes;
+    const name = attributes[ATTR_CUSTOM_METRIC_NAME];
+    const value = attributes[ATTR_CUSTOM_METRIC_VALUE];
+    const count = attributes[ATTR_CUSTOM_METRIC_COUNT];
+    if (
+      !isNonEmptyString(name) ||
+      !name.trim() ||
+      !Number.isFinite(value) ||
+      CUSTOM_METRIC_AGGREGATE_ATTRIBUTES.some((key) => {
+        const attribute = attributes[key];
+        return attribute !== undefined && !Number.isFinite(attribute);
+      }) ||
+      (count !== undefined &&
+        (!Number.isInteger(count) ||
+          (count as number) <= 0 ||
+          (count as number) > 2_147_483_647)) ||
+      attributes["browser.custom_metric.std_dev"] !== undefined
+    ) {
+      try {
+        reportWithoutTelemetry(() => diag.warn("Custom metric dropped; invalid fields."));
+      } catch {
+        // Application diagnostic loggers must not turn validation rejection into a batch failure.
+      }
+      return false;
+    }
+  }
+  return true;
 }
 
 export function isUnloading(): boolean {
