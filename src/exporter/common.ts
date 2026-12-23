@@ -134,6 +134,7 @@ export function mapAttributes(
   attributes: Attributes,
   promotedAttributes: ReadonlySet<string>,
   omitPromotedOsAttributes = false,
+  useMeasurements = true,
 ): Pick<AzureMonitorBaseData, "properties" | "measurements"> {
   const properties: Record<string, string> = {};
   const measurements: Record<string, number> = {};
@@ -151,7 +152,7 @@ export function mapAttributes(
     ) {
       continue;
     }
-    if (typeof value === "number" && Number.isFinite(value)) {
+    if (useMeasurements && typeof value === "number" && Number.isFinite(value)) {
       measurements[key] = value;
     } else {
       properties[key] = serializeAttribute(value);

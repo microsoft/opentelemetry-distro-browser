@@ -39,5 +39,8 @@ export const NAVIGATION_EVENT_NAME = "browser.navigation";
 export const EVENT_CUSTOM_METRIC = "browser.custom_metric";
 export const ATTR_CUSTOM_METRIC_NAME = "browser.custom_metric.name";
 export const ATTR_CUSTOM_METRIC_VALUE = "browser.custom_metric.value";
+export const ATTR_CUSTOM_METRIC_COUNT = "browser.custom_metric.sample_count";
+export const ATTR_CUSTOM_METRIC_MIN = "browser.custom_metric.min";
+export const ATTR_CUSTOM_METRIC_MAX = "browser.custom_metric.max";
 
 export const DEFAULT_LOG_MESSAGE = "n/a";

@@ -79,15 +79,56 @@ describe("AzureMonitorLogRecordExporter", () => {
         { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: 0 }] },
         { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: -42.5 }] },
       ]);
-      expect(warn).toHaveBeenCalledExactlyOnceWith(
-        "Custom metric dropped; expected a name and finite value without aggregate fields.",
-      );
+      expect(warn).toHaveBeenCalledExactlyOnceWith("Custom metric dropped; invalid fields.");
       expect(records.map((record) => record.attributes)).toEqual(original);
       ingestion.requests.splice(0);
       expect(await exportLogs(exporter, [metric(Infinity)])).toEqual({
         code: ExportResultCode.SUCCESS,
       });
       expect(ingestion.requests).toEqual([]);
+    } finally {
+      await exporter.shutdown();
+    }
+  });
+
+  it("exports supplied totals and string dimensions while isolating invalid aggregates", async () => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    const attributes = {
+      "browser.custom_metric.name": "batch.total",
+      "browser.custom_metric.value": 100,
+      "browser.custom_metric.sample_count": 4,
+      "browser.custom_metric.min": 10,
+      "browser.custom_metric.max": 40,
+      items: 2,
+    };
+    try {
+      expect(
+        await exportLogs(exporter, [
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: { ...attributes, "browser.custom_metric.sample_count": 0 },
+          }),
+          createReadableLogRecord({ eventName: "browser.custom_metric", attributes }),
+          createReadableLogRecord({ body: "valid sibling", attributes: { items: 2 } }),
+        ]),
+      ).toEqual({ code: ExportResultCode.SUCCESS });
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+        "MetricData",
+        "MessageData",
+      ]);
+      expect(envelopes[0].data.baseData).toEqual({
+        ver: 2,
+        metrics: [{ name: "batch.total", kind: 0, value: 100, count: 4, min: 10, max: 40 }],
+        properties: { items: "2" },
+      });
+      expect(envelopes[0].data.baseData).not.toHaveProperty("measurements");
+      expect(envelopes[1].data.baseData.measurements).toEqual({ items: 2 });
     } finally {
       await exporter.shutdown();
     }

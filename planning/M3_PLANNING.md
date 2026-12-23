@@ -39,7 +39,7 @@ release are owned by [M4](M4_PLANNING.md).
 | Deferred connection string | Accept the connection string as a promise and buffer telemetry in memory, bounded by size and time, until it resolves. Telemetry is dropped with a diagnostic if it never resolves. | `initTimeOut`, `initInMemoMaxSize` | Done (#135) |
 | Ingestion request customization | Custom ingestion request headers, a Cross-Origin Resource Policy setting, and a pluggable HTTP transport. | `customHeaders`, `corsPolicy`, `httpXHROverride` | Not started |
 | High-entropy OS version | Use `navigator.userAgentData.getHighEntropyValues` for the platform version, cached, so OS versions such as Windows 11 are reported correctly. | `applicationinsights-osplugin-js` | Done (#122) |
-| Metrics export | Export the OpenTelemetry Metrics API to Azure Monitor `MetricData`, gated on the upstream browser metrics decision. | `trackMetric` | Not started |
+| Metrics export | Deliver individual measurements and caller-supplied aggregates through the Logs API; keep a Metrics SDK separate. | `trackMetric` | Implemented (unreleased): explicit `browser.custom_metric` records support total/count/min/max and string dimensions. Stored values verified through npm and minified CDN builds at 0/25/100 sampling. Aggregate `value` is the total, not AIJS's `average` argument; no client aggregation or legacy alias. `std_dev` stays unsupported because the tested Azure path did not retain it. |
 | In-page debug tooling | An optional package that shows emitted and sent telemetry in the page during development, and optionally records SDK timings as `performance` marks and measures. | `applicationinsights-debugplugin-js`, `chrome-debug-extension`, `applicationinsights-perfmarkmeasure-js` | Not started |
 
 React Native, 1DS, the Light SKU, `track*` APIs (including a compatibility package), and built-in
@@ -49,3 +49,41 @@ exclusions from current gaps. [M4](M4_PLANNING.md) owns coexistence and migratio
 Sending to several destinations, which
 ApplicationInsights-JS does with `tee-channel-js`, is already covered by configuring more than one
 span or log record processor.
+
+## Metric stored-value verification (2026-12-22)
+
+Run `5def4316-b64c-41c5-80da-6310316f1b6f` used an existing queryable Application Insights test
+resource. Browser probes sent 21 observations through the emitted npm ESM consumer and 21 through
+the minified CDN IIFE bundle. Each format covered sampling percentages 0, 25 and 100: single 42,
+zero, negative -42.5, total 100/count 4/min 10/max 40, count-only total 100/count 4, and repeated
+aggregates 100/count 4 plus 60/count 8. Queries, not only ingestion responses, verified all 42 rows.
+
+- Total 100/count 4 stored sum 100, count 4 and average 25, preserving supplied min 10/max 40.
+- Count-only input stored min/max 25; the SDK itself did not synthesize these fields.
+- Repeated aggregates remained two rows, with combined sum 160/count 12, weighted average
+	13.333333333333334, min 5/max 40, independently for both formats and every sampling percentage.
+- Numeric `items: 2` was retained as the string property `"2"`. Sampling did not scale totals/counts.
+- Separate AIJS-shaped reference envelopes confirmed that forwarding average 25 with count 4
+	instead stores sum 25/average 6.25. The customer-selected carrier contract therefore uses total
+	sum, not AIJS's `average` field. Reference point kinds 0 and 1 gave the same stored totals.
+- Reference `stdDev: 15` returned null `valueStdDev`; standard deviation remains unsupported.
+- Min-only, max-only and both extrema without count were also queried: count defaulted to 1,
+	supplied extrema were retained, and missing extrema defaulted to the value in storage.
+
+Application Insights query for the tagged SDK observations:
+
+```kusto
+customMetrics
+| where tostring(customDimensions["test.run_id"]) == "5def4316-b64c-41c5-80da-6310316f1b6f"
+| where tostring(customDimensions.source) in ("sdk-npm", "sdk-cdn")
+| project timestamp, source = tostring(customDimensions.source),
+		scenario = tostring(customDimensions["case"]), rate = tostring(customDimensions.rate),
+		valueSum, valueCount, valueMin, valueMax, average = valueSum / valueCount,
+		items = customDimensions.items, dimensionType = gettype(customDimensions.items)
+```
+
+The workspace schema was checked directly: `AppMetrics.ItemCount` is the aggregate observation
+count in this table (there is no `Count` column). The corresponding workspace query used
+`sum(Sum) / sum(ItemCount)` and confirmed the same weighted results. These queries are a manual
+verification; checked-in browser ingestion tests verify payloads and acceptance without requiring
+query credentials in CI. The run is retrievable only while the resource retains its data.

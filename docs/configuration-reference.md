@@ -292,7 +292,7 @@ logs. Uncorrelated Azure Monitor logs use random percentage sampling. Azure Moni
 effective sample rate for retained records. Built-in page-view logs carry the page operation's
 trace ID and are filtered by that ID in the default Azure Monitor percentage-sampling processor.
 
-Explicitly marked [custom measurements](event-catalogue.md#custom-metric-browsercustom_metric-unreleased)
+Explicitly marked [custom measurements](event-catalogue.md#custom-metric-browsercustom_metric)
 and valid `PageVisitTime` metric logs bypass both trace-ID and random sampling, including at `0%`.
 They still use the existing queues, filters and delivery limits. As in ApplicationInsights-JS,
 exemption does not require the envelope's `sampleRate` to be absent: valid producer metadata is

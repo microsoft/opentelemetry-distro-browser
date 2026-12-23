@@ -69,18 +69,58 @@ logs.getLogger("checkout").emit({
 });
 ```
 
-| Attribute                     | Type          | Meaning                                                                 |
-| ----------------------------- | ------------- | ----------------------------------------------------------------------- |
-| `browser.custom_metric.name`  | string        | Required nonempty name; trimmed and limited to 1024 UTF-16 code units.  |
-| `browser.custom_metric.value` | finite number | One measurement, equivalent to AIJS `average` for a single observation. |
+| Attribute                            | Type                       | Meaning                                                                |
+| ------------------------------------ | -------------------------- | ---------------------------------------------------------------------- |
+| `browser.custom_metric.name`         | string                     | Required nonempty name; trimmed and limited to 1024 UTF-16 code units. |
+| `browser.custom_metric.value`        | finite number              | One measurement, or the total sum when `sample_count` is supplied.     |
+| `browser.custom_metric.sample_count` | positive integer, optional | Number of observations represented by the total, up to 2,147,483,647.  |
+| `browser.custom_metric.min`          | finite number, optional    | Smallest observation in the supplied aggregate.                        |
+| `browser.custom_metric.max`          | finite number, optional    | Largest observation in the supplied aggregate.                         |
 
 Zero, negative and fractional values are supported. Each valid record becomes exactly one Azure
-Monitor `MetricData` envelope containing one `{ name, kind: 0, value }` point. Count, minimum,
-maximum and standard deviation are omitted, matching ApplicationInsights-JS single-measurement
-encoding. Repeated names remain separate points; transport batching never aggregates them.
+Monitor `MetricData` envelope containing one `{ name, kind: 0, value }` point. Count, minimum
+and maximum are included only when supplied; no aggregate defaults are synthesized. Repeated
+names remain separate points; transport batching never aggregates them.
 Names are truncated without splitting a surrogate pair. Other attributes use the existing custom
-dimension/measurement mapping, with normal resource, session, user and operation enrichment.
-Carrier name/value fields are not duplicated as custom fields.
+property mapping, with numeric attributes serialized as strings (for example, `items: 2` becomes
+`properties.items: "2"`). Metric envelopes do not contain a separate `measurements` bag. Normal
+resource, session, user and operation enrichment still applies.
+Carrier name/value and aggregate fields are not duplicated as custom fields.
+
+For a caller-computed aggregate, supply the **total sum**, not the average:
+
+```ts
+logs.getLogger("checkout").emit({
+  eventName: "browser.custom_metric",
+  attributes: {
+    "browser.custom_metric.name": "checkout.duration",
+    "browser.custom_metric.value": 100,
+    "browser.custom_metric.sample_count": 4,
+    "browser.custom_metric.min": 10,
+    "browser.custom_metric.max": 40,
+    items: 2,
+  },
+});
+```
+
+This stores sum `100`, count `4`, minimum `10`, maximum `40`, and average `25`. This differs from
+AIJS's `average` argument, which its browser sender forwards unchanged as the wire value even
+with `sampleCount`. Azure interprets that wire value as the sum; when migrating an AIJS aggregate,
+calculate the total (`average * sampleCount`) before emitting. Single measurements are unchanged.
+The SDK does not calculate aggregates, infer extrema, or adjust totals for sampling.
+
+Query the stored aggregate from the Application Insights Logs view:
+
+```kusto
+customMetrics
+| where timestamp > ago(1h) and name == "checkout.duration"
+| project timestamp, valueSum, valueCount, valueMin, valueMax,
+    average = valueSum / valueCount, customDimensions
+```
+
+In a workspace query, use `AppMetrics` and its `Sum`, `ItemCount`, `Min`, `Max` and `Properties`
+columns. Do not average per-row averages when combining aggregates; divide the total sum by the
+total count instead.
 
 Azure Monitor percentage sampling does not discard these records or valid `browser.page_visit`
 metrics, even at `0%` or under an unsampled parent. Sampling metadata follows the configured rate
@@ -92,10 +132,9 @@ original log, not an OpenTelemetry metric, and retain their own filtering policy
 Malformed explicitly marked custom metrics are dropped only from the Azure branch with a safe
 diagnostic, without failing other records in the batch. Unlike AIJS's missing-name placeholder,
 a usable string name and finite numeric value are required; numeric strings are not coerced.
-Caller-supplied aggregates are not supported yet: `browser.custom_metric.sample_count`,
-`browser.custom_metric.min`, `browser.custom_metric.max` and `browser.custom_metric.std_dev` are
-reserved and cause rejection when supplied. Aggregate support awaits verification of Azure's
-stored-value semantics.
+Supplied aggregate fields must have the types and bounds above. Standard deviation is not
+supported: `browser.custom_metric.std_dev` remains reserved and causes rejection when supplied,
+because Azure did not retain it in stored-value verification.
 
 These are distribution extension conventions, not stable upstream metric semantic conventions.
 Ordinary logs, numeric attributes, custom events and Web Vitals are not automatically converted.
@@ -448,7 +487,7 @@ Table names follow the [Azure Monitor telemetry data model](https://learn.micros
 | `browser.page_view`                                             | `PageViewData`                                | `pageViews` / `AppPageViews`                 |
 | Page view with all five valid performance fields                | Additional `PageviewPerformanceData` envelope | `browserTimings` / `AppBrowserTimings`       |
 | `browser.page_visit`                                            | `MetricData`, `PageVisitTime` custom metric   | `customMetrics` / `AppMetrics`               |
-| `browser.custom_metric` (unreleased, valid single measurement)  | `MetricData`, caller-named metric             | `customMetrics` / `AppMetrics`               |
+| `browser.custom_metric` (valid measurement or aggregate)        | `MetricData`, caller-named metric             | `customMetrics` / `AppMetrics`               |
 | `browser.navigation`                                            | `PageViewData`                                | `pageViews` / `AppPageViews`                 |
 | Fetch/XHR CLIENT span                                           | `RemoteDependencyData`, HTTP dependency       | `dependencies` / `AppDependencies`           |
 | `exception`, or a log with `exception.type`                     | `ExceptionData`                               | `exceptions` / `AppExceptions`               |
@@ -466,7 +505,8 @@ projections; do not assume every manual span becomes a request.
 Page-view name, URL, ID and duration become dedicated fields. Referrer also appears as `refUri` in
 custom properties. Built-in page-view diagnostic/ordinal fields are omitted from custom dimensions
 and measurements; custom application attributes remain. Numeric attributes generally map to custom
-measurements and other values to custom dimensions, subject to Azure Monitor field limits. Session,
+measurements and other values to custom dimensions, subject to Azure Monitor field limits. Metric
+envelopes instead serialize all extra attributes as string properties. Session,
 identity and operation context map to their dedicated tags/columns rather than duplicate properties.
 
 Page visits map to a separate `MetricData` envelope named `PageVisitTime`, with `PageName` and

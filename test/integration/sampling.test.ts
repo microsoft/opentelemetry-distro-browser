@@ -73,9 +73,22 @@ it.each([undefined, 0, 25, 100])(
           "browser.custom_metric.value": value,
           "exception.type": "not-an-exception",
           tenant: "contoso",
+          items: 2,
         },
       });
     }
+    logger.emit({
+      eventName: "browser.custom_metric",
+      context: trace.setSpanContext(ROOT_CONTEXT, parent),
+      attributes: {
+        "browser.custom_metric.name": "batch.total",
+        "browser.custom_metric.value": 100,
+        "browser.custom_metric.sample_count": 4,
+        "browser.custom_metric.min": 10,
+        "browser.custom_metric.max": 40,
+        items: 2,
+      },
+    });
     logger.emit({ eventName: "ordinary.event", attributes: { value: 42 } });
     logger.emit({
       eventName: "browser.custom_metric",
@@ -85,20 +98,29 @@ it.each([undefined, 0, 25, 100])(
     const metrics = ingestion.requests
       .flatMap((request) => request.envelopes)
       .filter((envelope) => envelope.data.baseType === "MetricData");
-    expect(metrics.map((envelope) => envelope.data.baseData)).toEqual(
-      [0, -42.5, 42].map((value) => ({
+    expect(metrics.map((envelope) => envelope.data.baseData)).toEqual([
+      ...[0, -42.5, 42].map((value) => ({
         ver: 2,
         metrics: [{ name: "checkout.duration", kind: 0, value }],
-        properties: { tenant: "contoso" },
+        properties: { tenant: "contoso", items: "2" },
       })),
-    );
+      {
+        ver: 2,
+        metrics: [{ name: "batch.total", kind: 0, value: 100, count: 4, min: 10, max: 40 }],
+        properties: { items: "2" },
+      },
+    ]);
     for (const metric of metrics) {
       expect(metric.tags["ai.operation.id"]).toBe(parent.traceId);
       expect(metric.tags["ai.operation.parentId"]).toBe(parent.spanId);
       expect(metric.sampleRate).toBe(samplingPercentage === 25 ? 25 : undefined);
     }
     const records = pipeline.logExporter.getFinishedLogRecords();
-    expect(records).toHaveLength(5);
+    expect(records).toHaveLength(6);
+    expect(
+      records.find((record) => record.attributes["browser.custom_metric.sample_count"] === 4)
+        ?.attributes.items,
+    ).toBe(2);
     expect(expLog).not.toHaveBeenCalled();
     expect(
       records.every(
@@ -107,14 +129,12 @@ it.each([undefined, 0, 25, 100])(
           record.attributes.exceptionScripts === undefined,
       ),
     ).toBe(true);
-    expect(warn).toHaveBeenCalledWith(
-      "Custom metric dropped; expected a name and finite value without aggregate fields.",
-    );
+    expect(warn).toHaveBeenCalledWith("Custom metric dropped; invalid fields.");
     expect(
       records.every((record) => record.attributes[AZURE_MONITOR_SAMPLE_RATE] === undefined),
     ).toBe(true);
     if (samplingPercentage === 0) {
-      expect(ingestion.requests.flatMap((request) => request.envelopes)).toHaveLength(3);
+      expect(ingestion.requests.flatMap((request) => request.envelopes)).toHaveLength(4);
     }
   },
 );
