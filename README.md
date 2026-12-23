@@ -291,6 +291,9 @@ const instrumentations = await getInstrumentations({
 Pass the result to `useMicrosoftOpenTelemetry({ instrumentations })`. You can also construct
 compatible upstream instrumentation instances yourself and pass them directly.
 
+Using Azure Monitor? [View Web Vitals in Application Insights](https://github.com/microsoft/opentelemetry-distro-browser/blob/main/docs/event-catalogue.md#view-web-vitals-in-application-insights)
+with an importable workbook for page-level trends or a quick query to verify collection.
+
 ### OTLP and custom exporters
 
 The distribution exports to Azure Monitor when `azureMonitor` is set. It does not bundle an OTLP
