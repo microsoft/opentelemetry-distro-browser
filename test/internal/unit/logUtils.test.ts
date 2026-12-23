@@ -104,6 +104,7 @@ describe("Azure Monitor log envelope mapping", () => {
     { fields: { sample_count: 1, min: 100, max: 100 }, point: { count: 1, min: 100, max: 100 } },
     { fields: { sample_count: 4, min: 10, max: 40 }, point: { count: 4, min: 10, max: 40 } },
     { fields: { min: -2.5, max: 100 }, point: { min: -2.5, max: 100 } },
+    { fields: { min: -10, max: -1 }, point: { min: -10, max: -1 } },
     { fields: { min: 0 }, point: { min: 0 } },
     { fields: { max: 100 }, point: { max: 100 } },
     { fields: { min: 0, max: 0 }, point: { min: 0, max: 0 } },
@@ -151,6 +152,14 @@ describe("Azure Monitor log envelope mapping", () => {
     ),
     ...[0, -1, 1.5, 2_147_483_648].map((value) => ({
       "browser.custom_metric.sample_count": value,
+    })),
+    ...[
+      [3, 2],
+      [0, -1],
+      [-1, -2],
+    ].map(([min, max]) => ({
+      "browser.custom_metric.min": min,
+      "browser.custom_metric.max": max,
     })),
     { "browser.custom_metric.std_dev": 1 },
   ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {
