@@ -82,6 +82,11 @@
 
 ## Review process
 
+- For [Browser Web Vitals workbook](../docs/browser-web-vitals.workbook.json) changes, review the
+  complete JSON diff, including nested groups, KQL, parameter substitutions, and renderer settings.
+  The static workbook CI check flags unexpected features but does not execute queries or certify
+  the workbook as safe. Review changes to the checker or workflow separately; require code-owner
+  approval before merge even when the check passes.
 - Complete the full review before posting any finding. Inspect every changed file and all relevant
   owning implementations, call sites, tests, generated artifacts, package formats, and signal or
   lifecycle counterparts first. Do not stop after finding the first defect.

@@ -56,6 +56,10 @@ jobs:
           check-latest: true
           cache: npm
 
+      - name: Flag unexpected Browser Web Vitals workbook changes
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-workbook-review.mjs
+
       - name: Install dependencies
         run: npm ci
 
