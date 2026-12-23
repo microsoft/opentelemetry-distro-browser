@@ -135,7 +135,7 @@ export class AzureMonitorExportClient {
   public exportRecords<T extends ReadableSpan | ReadableLogRecord>(
     records: readonly T[],
     convert: (record: T, envelopes: AzureMonitorEnvelope[]) => void,
-    itemType: ((record: T) => ItemType) | undefined,
+    itemType: ((record: T) => ItemType | undefined) | undefined,
     callback: (result: ExportResult) => void,
     shouldCollect?: (record: T) => boolean,
   ): void {
@@ -154,11 +154,11 @@ export class AzureMonitorExportClient {
         // A partially converted record already contributed its primary envelope.
         for (const record of records.slice(converted + (envelopes.length > recordStart ? 1 : 0))) {
           try {
-            if (!shouldCollect || shouldCollect(record))
-              this.itemStats.countDrop(
-                recordItemDimensions(record, itemType(record)),
-                "CLIENT_EXCEPTION",
-              );
+            if (!shouldCollect || shouldCollect(record)) {
+              const type = itemType(record);
+              if (type !== undefined)
+                this.itemStats.countDrop(recordItemDimensions(record, type), "CLIENT_EXCEPTION");
+            }
           } catch (classificationError) {
             reportFailure(classificationError, "SDK stats item classification failed");
           }

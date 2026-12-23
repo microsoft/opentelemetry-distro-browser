@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { diag } from "@opentelemetry/api";
 import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import { generatePageViewId } from "../instrumentation/pageView/pageViewContext.js";
 import {
@@ -32,6 +31,7 @@ import {
   mapAttributes,
   millisecondsToTimeSpan,
   serializeAttribute,
+  shouldCollectMetricLog,
   truncateCustomDimensions,
   truncateToLength,
 } from "./common.js";
@@ -41,6 +41,7 @@ import {
   ATTR_CUSTOM_METRIC_MAX,
   ATTR_CUSTOM_METRIC_NAME,
   ATTR_CUSTOM_METRIC_VALUE,
+  CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
   EVENT_CUSTOM_METRIC,
   EXCEPTION_MESSAGE,
   EXCEPTION_STACKTRACE,
@@ -67,12 +68,6 @@ import { USER_ATTRIBUTES } from "../user/constants.js";
 import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
 import { getManagedOperationName } from "../context/operationName.js";
 import type { ItemType } from "./customerSdkStats.js";
-
-const CUSTOM_METRIC_AGGREGATE_ATTRIBUTES = [
-  ATTR_CUSTOM_METRIC_COUNT,
-  ATTR_CUSTOM_METRIC_MIN,
-  ATTR_CUSTOM_METRIC_MAX,
-] as const;
 
 const promotedLogAttributes = /* @__PURE__ */ new Set([
   EXCEPTION_MESSAGE,
@@ -610,32 +605,7 @@ export function appendLogEnvelopes(
 ): void {
   // Validate at export so standalone exporters and later application processors cannot bypass it.
   // One malformed metric must not reject the rest of the batch.
-  if (logRecord.eventName === EVENT_CUSTOM_METRIC) {
-    const name = logRecord.attributes[ATTR_CUSTOM_METRIC_NAME];
-    const value = logRecord.attributes[ATTR_CUSTOM_METRIC_VALUE];
-    const count = logRecord.attributes[ATTR_CUSTOM_METRIC_COUNT];
-    if (
-      typeof name !== "string" ||
-      name.trim().length === 0 ||
-      !Number.isFinite(value) ||
-      CUSTOM_METRIC_AGGREGATE_ATTRIBUTES.some((key) => {
-        const attribute = logRecord.attributes[key];
-        return attribute !== undefined && !Number.isFinite(attribute);
-      }) ||
-      (count !== undefined &&
-        (!Number.isInteger(count) ||
-          (count as number) <= 0 ||
-          (count as number) > 2_147_483_647)) ||
-      logRecord.attributes["browser.custom_metric.std_dev"] !== undefined
-    ) {
-      try {
-        diag.warn("Custom metric dropped; invalid fields.");
-      } catch {
-        // Application diagnostic loggers must not turn validation rejection into a batch failure.
-      }
-      return;
-    }
-  }
+  if (!shouldCollectMetricLog(logRecord)) return;
   const pageViewEnvelope = logToEnvelope(logRecord, instrumentationKey);
   envelopes.push(pageViewEnvelope);
   if (

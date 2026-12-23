@@ -1055,6 +1055,41 @@ it("counts the discarded page-view performance envelope without counting filtere
 });
 
 it.each([false, true])(
+  "excludes malformed metrics from fallback drops after a sibling conversion failure (throwing diagnostics: %s)",
+  async (diagnosticsThrow) => {
+    const exporter = createExporter("logs");
+    const failure = new Error("conversion failed");
+    const failed = createReadableLogRecord({ body: "failed log" });
+    throwOnRead(failed, "hrTime", failure);
+    if (diagnosticsThrow)
+      vi.mocked(diag.warn).mockImplementation(() => {
+        throw new Error("Diagnostic logger failed");
+      });
+    const invalid = createReadableLogRecord({
+      eventName: "browser.custom_metric",
+      attributes: { "browser.custom_metric.name": "invalid" },
+    });
+    const valid = createReadableLogRecord({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "valid aggregate",
+        "browser.custom_metric.value": 100,
+        "browser.custom_metric.sample_count": 4,
+      },
+    });
+    const callback = vi.fn();
+    exporter.export([failed, invalid, valid], callback);
+    expectExportFailure(callback, failure);
+    expect(fetch).not.toHaveBeenCalled();
+    await exporter.forceFlush();
+    expect(totals()).toEqual({
+      "Item_Dropped_Count:TRACE:CLIENT_EXCEPTION": 1,
+      "Item_Dropped_Count:CUSTOM_METRIC:CLIENT_EXCEPTION": 1,
+    });
+  },
+);
+
+it.each([false, true])(
   "counts only outstanding retries and their latest codes (network failure: %s)",
   async (networkFailure) => {
     const stats = create();

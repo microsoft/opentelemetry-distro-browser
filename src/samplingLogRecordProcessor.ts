@@ -14,7 +14,7 @@ import {
   validateSamplingPercentage,
 } from "./sampling.js";
 import { copyManagedOperationName } from "./context/operationName.js";
-import { isMetricLogRecord } from "./exporter/common.js";
+import { isMetricLogRecord, shouldCollectMetricLog } from "./exporter/common.js";
 
 export interface AzureMonitorSamplingLogRecordProcessorOptions extends BrowserBatchLogRecordProcessorOptions {
   samplingPercentage: number | (() => number | undefined);
@@ -48,7 +48,7 @@ export class AzureMonitorSamplingLogRecordProcessor extends BrowserBatchLogRecor
     record: ReadWriteLogRecord,
     percentage: number | undefined,
   ): void {
-    if (!this.accepts(record)) return;
+    if (!this.accepts(record) || !shouldCollectMetricLog(record)) return;
     if (percentage === undefined) {
       super.onEmit(record);
       return;
