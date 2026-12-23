@@ -27,13 +27,22 @@ import {
   createTags,
   getSampleRate,
   hrTimeToDate,
+  isMetricLogRecord,
   mapAttributes,
   millisecondsToTimeSpan,
   serializeAttribute,
+  shouldCollectMetricLog,
   truncateCustomDimensions,
   truncateToLength,
 } from "./common.js";
 import {
+  ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
+  ATTR_CUSTOM_METRIC_NAME,
+  ATTR_CUSTOM_METRIC_VALUE,
+  CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
+  EVENT_CUSTOM_METRIC,
   EXCEPTION_MESSAGE,
   EXCEPTION_STACKTRACE,
   EXCEPTION_TYPE,
@@ -67,6 +76,16 @@ const promotedLogAttributes = /* @__PURE__ */ new Set([
   NAVIGATION_DURATION,
   ...USER_ATTRIBUTES,
   AZURE_MONITOR_SAMPLE_RATE,
+]);
+const promotedMetricAttributes = /* @__PURE__ */ new Set([
+  EXCEPTION_MESSAGE,
+  EXCEPTION_STACKTRACE,
+  EXCEPTION_TYPE,
+  ...USER_ATTRIBUTES,
+  AZURE_MONITOR_SAMPLE_RATE,
+  ATTR_CUSTOM_METRIC_NAME,
+  ATTR_CUSTOM_METRIC_VALUE,
+  ...CUSTOM_METRIC_AGGREGATE_ATTRIBUTES,
 ]);
 const promotedPageVisitAttributes = /* @__PURE__ */ new Set([
   EXCEPTION_MESSAGE,
@@ -400,14 +419,11 @@ export function createExceptionDetails(
 }
 
 export function logItemType(logRecord: ReadableLogRecord): ItemType {
+  if (logRecord.eventName === EVENT_CUSTOM_METRIC) return "CUSTOM_METRIC";
   if (logRecord.eventName === "exception" || logRecord.attributes[EXCEPTION_TYPE])
     return "EXCEPTION";
   if (isPageView(logRecord.eventName)) return "PAGE_VIEW";
-  if (logRecord.eventName === "browser.page_visit") {
-    const duration = logRecord.attributes["browser.page_visit.duration"];
-    if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0)
-      return "CUSTOM_METRIC";
-  }
+  if (isMetricLogRecord(logRecord)) return "CUSTOM_METRIC";
   return logRecord.eventName && logRecord.eventName !== "browser.console"
     ? "CUSTOM_EVENT"
     : "TRACE";
@@ -417,14 +433,18 @@ export function logToEnvelope(
   logRecord: ReadableLogRecord,
   instrumentationKey: string,
 ): AzureMonitorEnvelope<MessageData | ExceptionData | PageViewData | CustomEventData | MetricData> {
+  const itemType = logItemType(logRecord);
   const customFields = mapAttributes(
     logRecord.attributes,
-    isPageView(logRecord.eventName)
-      ? promotedPageViewAttributes
-      : logRecord.eventName === "browser.page_visit"
-        ? promotedPageVisitAttributes
-        : promotedLogAttributes,
+    logRecord.eventName === EVENT_CUSTOM_METRIC
+      ? promotedMetricAttributes
+      : isPageView(logRecord.eventName)
+        ? promotedPageViewAttributes
+        : logRecord.eventName === "browser.page_visit"
+          ? promotedPageVisitAttributes
+          : promotedLogAttributes,
     true,
+    itemType !== "CUSTOM_METRIC",
   );
   const sampleRate = getSampleRate(logRecord.attributes);
   const tags = createTags(
@@ -440,7 +460,6 @@ export function logToEnvelope(
   const visitDuration = logRecord.attributes["browser.page_visit.duration"];
   let baseType: AzureMonitorEnvelope["data"]["baseType"];
   let baseData: MessageData | ExceptionData | PageViewData | CustomEventData | MetricData;
-  const itemType = logItemType(logRecord);
 
   if (itemType === "EXCEPTION") {
     baseType = "ExceptionData";
@@ -506,6 +525,25 @@ export function logToEnvelope(
           ? customFields.properties
           : truncateCustomDimensions({ ...customFields.properties, refUri: referrerValue }),
     };
+  } else if (logRecord.eventName === EVENT_CUSTOM_METRIC) {
+    baseType = "MetricData";
+    baseData = {
+      ver: 2,
+      metrics: [
+        {
+          name: truncateToLength(
+            (logRecord.attributes[ATTR_CUSTOM_METRIC_NAME] as string).trim(),
+            MaxPropertyLengths.TEN_BIT,
+          ),
+          kind: 0,
+          value: logRecord.attributes[ATTR_CUSTOM_METRIC_VALUE] as number,
+          count: logRecord.attributes[ATTR_CUSTOM_METRIC_COUNT] as number | undefined,
+          min: logRecord.attributes[ATTR_CUSTOM_METRIC_MIN] as number | undefined,
+          max: logRecord.attributes[ATTR_CUSTOM_METRIC_MAX] as number | undefined,
+        },
+      ],
+      properties: customFields.properties,
+    };
   } else if (itemType === "CUSTOM_METRIC" && typeof visitDuration === "number") {
     const pageUrl = logRecord.attributes[URL_FULL];
     baseType = "MetricData";
@@ -521,7 +559,6 @@ export function logToEnvelope(
           max: visitDuration,
         },
       ],
-      ...customFields,
       properties: truncateCustomDimensions({
         ...customFields.properties,
         PageName: serializeAttribute(logRecord.attributes[ATTR_PAGE_VIEW_NAME] ?? ""),
@@ -566,6 +603,9 @@ export function appendLogEnvelopes(
   instrumentationKey: string,
   envelopes: AzureMonitorEnvelope[],
 ): void {
+  // Validate at export so standalone exporters and later application processors cannot bypass it.
+  // One malformed metric must not reject the rest of the batch.
+  if (!shouldCollectMetricLog(logRecord)) return;
   const pageViewEnvelope = logToEnvelope(logRecord, instrumentationKey);
   envelopes.push(pageViewEnvelope);
   if (

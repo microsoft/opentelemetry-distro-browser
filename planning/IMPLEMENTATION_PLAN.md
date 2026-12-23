@@ -45,7 +45,7 @@ multi-instance boundary requires one.
 | Upstream API first | `@opentelemetry/api` is the canonical API. No parallel tracing API, no duplicated OTel interfaces. |
 | Signal choice follows upstream | Browser occurrences are **log records carrying a top-level `eventName`**. Spans are reserved for operations with real duration and backend correlation, primarily fetch/XHR. |
 | Logs are a phase-1 signal | The Logs API and a routed `LoggerProvider` are core architecture, not a deferred signal. |
-| No client-side aggregation | Emit high-fidelity events; let the backend derive metrics. No browser Metrics SDK ahead of an upstream decision. |
+| No client-side aggregation | Emit individual observations or caller-supplied aggregates; never combine them in the client. Explicit metric log carriers can map to Azure Monitor `MetricData` without a Metrics SDK; see the [M3 plan](M3_PLANNING.md#metric-log-carrier-implementation-plan). |
 | Vendor neutral | Core packages carry no backend schema, connection strings or destination assumptions. |
 | Multi-instance, one global router | One global routing provider routes acquisition to isolated instance providers; a tracer or logger stays bound to the instance chosen at `getTracer()` / `getLogger()` time. |
 | Standard extensions, narrow bridges | Adapters only for lifecycle, routing, shared browser patches, or incompatible third-party contracts. |
@@ -134,8 +134,11 @@ as the vendor-neutral reference path. ESM-first packages and bundles from one
 source, with browser integration, compatibility, lifecycle, performance and
 bundle tests.
 
-**Later.** Browser metrics remain deferred until upstream settles its browser metrics decision and
-aggregation, cardinality and export semantics. Advanced ApplicationInsights-JS parity is owned by
+**Later.** OpenTelemetry Metrics API support remains deferred pending an upstream browser decision
+and aggregation, cardinality and export semantics. The separate
+[M3 metric log carrier plan](M3_PLANNING.md#metric-log-carrier-implementation-plan) proposes direct
+Azure Monitor metric delivery through explicit log records, matching ApplicationInsights-JS
+without waiting for that decision. Other advanced ApplicationInsights-JS parity is also owned by
 [M3](M3_PLANNING.md). General availability and migration from ApplicationInsights-JS are owned by
 [M4](M4_PLANNING.md).
 

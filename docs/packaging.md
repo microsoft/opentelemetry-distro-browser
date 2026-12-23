@@ -110,12 +110,12 @@ in each Node job's check summary and uploads all three files as build artifacts.
 
 Every executable published entry point has absolute minified, gzip and Brotli budgets:
 
-| Entry point          |  Minified |     Gzip |   Brotli |
-| -------------------- | --------: | -------: | -------: |
-| `.`                  | 180.75 kB | 56.75 kB | 49.75 kB |
-| `./instrumentations` |  84.25 kB |  31.5 kB |    28 kB |
-| `./debug`            |     16 kB |     6 kB |     5 kB |
-| `./snippet`          |   9.75 kB |  4.25 kB |  3.75 kB |
+| Entry point          |  Minified |    Gzip | Brotli |
+| -------------------- | --------: | ------: | -----: |
+| `.`                  | 181.75 kB |   57 kB |  50 kB |
+| `./instrumentations` |  84.25 kB | 31.5 kB |  28 kB |
+| `./debug`            |     16 kB |    6 kB |   5 kB |
+| `./snippet`          |   9.75 kB | 4.25 kB | 3.8 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
@@ -127,10 +127,10 @@ comparison remains informational and does not replace the absolute gate.
 emits them, so it must run after a production build. Their budgets block in every release channel,
 including alpha:
 
-| Artifact                                                   | Minified |     Gzip |   Brotli |
-| ---------------------------------------------------------- | -------: | -------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  | 212.5 kB | 68.25 kB | 59.25 kB |
-| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB |    20 kB |    18 kB |
+| Artifact                                                   | Minified |    Gzip |  Brotli |
+| ---------------------------------------------------------- | -------: | ------: | ------: |
+| `opentelemetry-browser.{iife,umd}.min.js`                  | 213.5 kB | 68.5 kB | 59.5 kB |
+| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB |   20 kB |   18 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
 and conservative timing-overlap tracking. The self-contained SDK bundles include the instrumentation
@@ -150,6 +150,12 @@ startup error capture, explicit script nonces and Trusted Types policy generatio
 inline snippet nor the CDN bundles include these optional loader steps. These ceilings reflect
 measured production minified, gzip, and Brotli output, with
 a small allowance for build variation. The blocking size gates remain enabled.
+
+The root and SDK browser budgets include explicit single-measurement metric log conversion and
+the metric sampling exemption. This adds about 1 kB minified and 0.3 kB gzip to the production SDK
+without adding dependencies; instrumentation and debug budgets are unchanged.
+The snippet's Brotli allowance includes variation in the embedded SDK integrity hash; its raw
+and gzip limits are unchanged.
 
 Click Analytics is available only through the npm instrumentations entry, including its factory and
 behavior validators. Its implementation remains a lazy npm chunk; neither the root SDK nor either

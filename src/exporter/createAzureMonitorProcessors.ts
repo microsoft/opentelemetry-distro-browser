@@ -16,6 +16,7 @@ import { AzureMonitorLogRecordExporter } from "./log.js";
 import { AzureMonitorSpanExporter } from "./trace.js";
 import { sessionBufferStorage } from "./sessionBuffer.js";
 import { customerSdkStats, shouldCollectSdkStatsLog } from "./customerSdkStats.js";
+import { shouldCollectMetricLog } from "./common.js";
 
 /** Creates only the Azure Monitor branches; custom processors never pass through this queue. */
 export function createAzureMonitorProcessors(
@@ -125,6 +126,7 @@ export function createAzureMonitorProcessors(
               !shouldCollectSdkStatsLog(record)
             )
               return;
+            if (!shouldCollectMetricLog(record)) return;
             const percentage = readSamplingPercentage();
             queue.track(() => log?.onEmitWithSamplingPercentage(record, percentage));
           },

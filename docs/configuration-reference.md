@@ -282,7 +282,7 @@ It is separate from internal exporter network health statistics.
 ### Sampling
 
 `samplingPercentage` must be finite and between `0` and `100`, inclusive. `0` drops sampled traces
-and default Azure Monitor logs; `100` retains all eligible records. Omission preserves parent-based
+and non-metric default Azure Monitor logs; `100` retains all eligible records. Omission preserves parent-based
 trace decisions for explicit application parents. The default sampler treats the synthetic page
 operation as a root for sampling, so another instance's page sampling decision does not control it.
 With an explicit percentage, the decision is based on the trace ID, not the parent's sampled flag.
@@ -291,6 +291,13 @@ Explicit percentage sampling is deterministic by trace ID for spans and correlat
 logs. Uncorrelated Azure Monitor logs use random percentage sampling. Azure Monitor exports the
 effective sample rate for retained records. Built-in page-view logs carry the page operation's
 trace ID and are filtered by that ID in the default Azure Monitor percentage-sampling processor.
+
+Explicitly marked [custom measurements](event-catalogue.md#custom-metric-browsercustom_metric)
+and valid `PageVisitTime` metric logs bypass both trace-ID and random sampling, including at `0%`.
+They still use the existing queues, filters and delivery limits. As in ApplicationInsights-JS,
+exemption does not require the envelope's `sampleRate` to be absent: valid producer metadata is
+preserved, otherwise a configured positive rate below `100` is attached without combining weights.
+At `0%`, no zero sampling rate is serialized. No extra metric configuration or Metrics SDK is needed.
 
 Custom trace processors receive the distribution's sampled spans. Custom log processors do **not**
 automatically inherit Azure Monitor's log percentage filtering; supply any required log filtering

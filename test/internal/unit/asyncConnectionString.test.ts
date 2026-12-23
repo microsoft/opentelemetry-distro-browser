@@ -3,6 +3,7 @@
 
 import { context, diag, propagation, trace } from "@opentelemetry/api";
 import { logs } from "@opentelemetry/api";
+import { ConsoleInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/console";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { isUnloading } from "../../../src/exporter/common.js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -124,6 +125,98 @@ it("returns before resolution and bounds traces and logs together before batchin
     expect(new Headers(init?.headers).get("x-set-cross-origin-resource-policy")).toBe("same-site");
   }
 });
+
+it("retains metric exemption and emission-time metadata through deferred destination startup", async () => {
+  const pending = deferred();
+  const result = await start({
+    azureMonitor: { connectionString: pending.promise },
+    samplingPercentage: 0,
+  });
+  const logger = logs.getLogger("deferred-metrics");
+  const emit = (value: number) =>
+    logger.emit({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "checkout.duration",
+        "browser.custom_metric.value": value,
+      },
+    });
+  emit(1);
+  logger.emit({ body: "sampled out at zero" });
+  await result.handle.updateCfg({ samplingPercentage: 25 });
+  emit(2);
+  await result.handle.updateCfg({ samplingPercentage: 100 });
+  pending.resolve(connectionString);
+  await Promise.resolve();
+  await result.handle.forceFlush();
+  const envelopes = await result.envelopes();
+  expect(envelopes.map((envelope) => envelope.data.baseData)).toEqual(
+    [1, 2].map((value) => ({ ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value }] })),
+  );
+  expect(envelopes.map((envelope) => envelope.sampleRate)).toEqual([undefined, 25]);
+});
+
+it.each([false, true])(
+  "rejects malformed metrics after caller enrichment before shared startup queueing (throwing diagnostics: %s)",
+  async (diagnosticsThrow) => {
+    const pending = deferred();
+    const observed: string[] = [];
+    const result = await start({
+      azureMonitor: { connectionString: pending.promise, initInMemoMaxSize: 2 },
+      instrumentations: [new ConsoleInstrumentation({ logMethods: ["warn"] })],
+      logRecordProcessors: [
+        {
+          onEmit(record) {
+            observed.push(String(record.body));
+            if (record.body === "repaired") record.setAttribute("browser.custom_metric.value", 100);
+            if (record.body === "invalidated")
+              record.setAttribute("browser.custom_metric.value", NaN);
+          },
+          async forceFlush() {},
+          async shutdown() {},
+        },
+      ],
+    });
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {
+      console.warn("metric validation diagnostic");
+      if (diagnosticsThrow) throw new Error("Diagnostic logger failed");
+    });
+    const logger = logs.getLogger("startup-validation");
+    for (const body of ["missing", "invalidated", "missing"]) {
+      logger.emit({
+        eventName: "browser.custom_metric",
+        body,
+        attributes: {
+          "browser.custom_metric.name": body,
+          ...(body === "invalidated" ? { "browser.custom_metric.value": 1 } : {}),
+        },
+      });
+    }
+    trace.getTracer("startup-validation").startSpan("retained span").end();
+    logger.emit({
+      eventName: "browser.custom_metric",
+      body: "repaired",
+      attributes: {
+        "browser.custom_metric.name": "repaired",
+        "browser.custom_metric.sample_count": 4,
+      },
+    });
+    expect(observed).toEqual(["missing", "invalidated", "missing", "repaired"]);
+    expect(warn).toHaveBeenCalledTimes(3);
+    pending.resolve(connectionString);
+    await Promise.resolve();
+    await result.handle.forceFlush();
+    const envelopes = await result.envelopes();
+    expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+      "RemoteDependencyData",
+      "MetricData",
+    ]);
+    expect(envelopes[1].data.baseData).toMatchObject({
+      metrics: [{ name: "repaired", kind: 0, value: 100, count: 4 }],
+    });
+    expect(warn).not.toHaveBeenCalledWith("Telemetry startup queue full; dropping new items");
+  },
+);
 
 it.each(["timeout", "rejected", "invalid"] as const)(
   "disables Azure Monitor after %s and ignores late resolution",

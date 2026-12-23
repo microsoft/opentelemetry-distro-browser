@@ -393,6 +393,7 @@ export interface MicrosoftOpenTelemetryBrowserOptions {
   sessionExpirationMs?: number | undefined;
   /**
    * Fixed percentage of traces and Azure Monitor log records retained, from 0 through 100.
+   * Metric log records (custom metrics and page-visit time) bypass Azure Monitor sampling.
    * Omit this option to use the OpenTelemetry SDK's parent-based always-on trace sampler and to
    * disable percentage sampling for Azure Monitor logs.
    */

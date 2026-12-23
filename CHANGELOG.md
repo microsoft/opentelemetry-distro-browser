@@ -42,6 +42,10 @@ All notable changes to this package are documented in this file.
 
 ### Added
 
+- Export explicit `browser.custom_metric` logs as measurements or caller-supplied total/count/min/max Azure Monitor metrics through
+  the existing log exporter and sender. Exempt custom metrics and valid `PageVisitTime` records
+  from Azure Monitor percentage sampling. Preserve numeric metric dimensions as string properties.
+  No Metrics SDK, `trackMetric()` alias or standard-deviation support.
 - Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet)
   that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
 - Add startup-only `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource

@@ -1055,6 +1055,41 @@ it("counts the discarded page-view performance envelope without counting filtere
 });
 
 it.each([false, true])(
+  "excludes malformed metrics from fallback drops after a sibling conversion failure (throwing diagnostics: %s)",
+  async (diagnosticsThrow) => {
+    const exporter = createExporter("logs");
+    const failure = new Error("conversion failed");
+    const failed = createReadableLogRecord({ body: "failed log" });
+    throwOnRead(failed, "hrTime", failure);
+    if (diagnosticsThrow)
+      vi.mocked(diag.warn).mockImplementation(() => {
+        throw new Error("Diagnostic logger failed");
+      });
+    const invalid = createReadableLogRecord({
+      eventName: "browser.custom_metric",
+      attributes: { "browser.custom_metric.name": "invalid" },
+    });
+    const valid = createReadableLogRecord({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "valid aggregate",
+        "browser.custom_metric.value": 100,
+        "browser.custom_metric.sample_count": 4,
+      },
+    });
+    const callback = vi.fn();
+    exporter.export([failed, invalid, valid], callback);
+    expectExportFailure(callback, failure);
+    expect(fetch).not.toHaveBeenCalled();
+    await exporter.forceFlush();
+    expect(totals()).toEqual({
+      "Item_Dropped_Count:TRACE:CLIENT_EXCEPTION": 1,
+      "Item_Dropped_Count:CUSTOM_METRIC:CLIENT_EXCEPTION": 1,
+    });
+  },
+);
+
+it.each([false, true])(
   "counts only outstanding retries and their latest codes (network failure: %s)",
   async (networkFailure) => {
     const stats = create();
@@ -1631,6 +1666,69 @@ it.each([undefined, 0, 100])(
     expect(totals()).toEqual(
       samplingPercentage === 0 ? {} : { "Item_Success_Count:CUSTOM_EVENT": 1 },
     );
+  },
+);
+
+it("counts valid custom metric outcomes without classifying validation rejections as drops", async () => {
+  const handle = await initialize(TEST_INSTRUMENTATION_KEY, 0);
+  logs.getLogger("customer-metrics").emit({
+    eventName: "browser.custom_metric",
+    attributes: {
+      "browser.custom_metric.name": "checkout.duration",
+      "browser.custom_metric.value": 42,
+    },
+  });
+  logs.getLogger("customer-metrics").emit({
+    eventName: "browser.custom_metric",
+    attributes: { "browser.custom_metric.name": "invalid-metric" },
+  });
+  await handle.forceFlush();
+  // The test transport also captures application metrics; totals() is for SDK Stats only.
+  expect(
+    reports
+      .flat()
+      .filter((envelope) => envelope.data.baseData.metrics[0].name === "Item_Success_Count"),
+  ).toEqual([
+    expect.objectContaining({
+      data: expect.objectContaining({
+        baseData: expect.objectContaining({
+          metrics: [expect.objectContaining({ value: 1 })],
+          properties: expect.objectContaining({ telemetryType: "CUSTOM_METRIC" }),
+        }),
+      }),
+    }),
+  ]);
+  expect(
+    reports
+      .flat()
+      .filter((envelope) => envelope.data.baseData.metrics[0].name === "Item_Dropped_Count"),
+  ).toEqual([]);
+});
+
+it.each([
+  { withSibling: false, diagnosticsThrow: false },
+  { withSibling: true, diagnosticsThrow: false },
+  { withSibling: false, diagnosticsThrow: true },
+  { withSibling: true, diagnosticsThrow: true },
+])(
+  "does not count standalone invalid metrics as drops (valid sibling: $withSibling, throwing diagnostics: $diagnosticsThrow)",
+  async ({ withSibling, diagnosticsThrow }) => {
+    const exporter = createExporter("logs");
+    if (diagnosticsThrow)
+      vi.mocked(diag.warn).mockImplementation(() => {
+        throw new Error("Diagnostic logger failed");
+      });
+    const records = [
+      createReadableLogRecord({
+        eventName: "browser.custom_metric",
+        attributes: { "browser.custom_metric.name": "invalid" },
+      }),
+    ];
+    if (withSibling) records.push(createReadableLogRecord({ body: "valid sibling" }));
+    const result = await exportAsync(exporter, records);
+    expect(result.code).toBe(ExportResultCode.SUCCESS);
+    await exporter.forceFlush();
+    expect(totals()).toEqual(withSibling ? { "Item_Success_Count:TRACE": 1 } : {});
   },
 );
 
