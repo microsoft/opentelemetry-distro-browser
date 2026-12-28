@@ -112,7 +112,7 @@ Every executable published entry point has absolute minified, gzip and Brotli bu
 
 | Entry point          |  Minified |     Gzip |   Brotli |
 | -------------------- | --------: | -------: | -------: |
-| `.`                  | 180.75 kB | 56.75 kB | 49.75 kB |
+| `.`                  | 182.25 kB | 57.25 kB | 50.25 kB |
 | `./instrumentations` |  84.25 kB |  31.5 kB |    28 kB |
 | `./debug`            |     16 kB |     6 kB |     5 kB |
 | `./snippet`          |   9.75 kB |  4.25 kB |  3.75 kB |
@@ -129,7 +129,7 @@ including alpha:
 
 | Artifact                                                   | Minified |     Gzip |   Brotli |
 | ---------------------------------------------------------- | -------: | -------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  | 212.5 kB | 68.25 kB | 59.25 kB |
+| `opentelemetry-browser.{iife,umd}.min.js`                  |   214 kB | 68.75 kB | 59.75 kB |
 | `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB |    20 kB |    18 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,

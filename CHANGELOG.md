@@ -42,6 +42,9 @@ All notable changes to this package are documented in this file.
 
 ### Added
 
+- Add startup-only `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
+  Application Insights JS-compatible custom ingestion transports in the distribution and
+  standalone Azure Monitor exporters.
 - Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet)
   that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
 - Add startup-only `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource

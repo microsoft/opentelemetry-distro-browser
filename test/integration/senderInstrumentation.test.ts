@@ -4,9 +4,10 @@
 import { context, diag, propagation, trace } from "@opentelemetry/api";
 import { logs } from "@opentelemetry/api";
 import { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
+import { XhrInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/xhr";
 import { isTracingSuppressed } from "@opentelemetry/core";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
-import { useMicrosoftOpenTelemetry } from "../../src/index.js";
+import { useMicrosoftOpenTelemetry, type SendPOSTFunction } from "../../src/index.js";
 import { Sender } from "../../src/exporter/sender.js";
 import type { AzureMonitorEnvelope } from "../../src/exporter/telemetryModels.js";
 import type { MicrosoftOpenTelemetryBrowser } from "../../src/types.js";
@@ -21,14 +22,17 @@ const REQUEST = {
 };
 let handle: MicrosoftOpenTelemetryBrowser | undefined;
 let instrumentation: FetchInstrumentation | undefined;
+let xhrInstrumentation: XhrInstrumentation | undefined;
 
 afterEach(async () => {
   try {
     instrumentation?.disable();
+    xhrInstrumentation?.disable();
     await handle?.shutdown();
   } finally {
     handle = undefined;
     instrumentation = undefined;
+    xhrInstrumentation = undefined;
     vi.unstubAllGlobals();
     trace.disable();
     logs.disable();
@@ -111,6 +115,117 @@ describe.each(["index.js", "index.min.js"])("export instrumentation through %s",
           captured.filter((envelope) => envelope.data.baseType === "PageviewPerformanceData"),
         ).toHaveLength(1);
       }
+    },
+  );
+
+  it.each(["native", "fetchOverride", "xhrOverride"] as const)(
+    "sends spans and logs without feedback over real HTTP using %s",
+    async (transportMode) => {
+      const path = `../../dist/esm/${file}`;
+      const url = new URL(path, import.meta.url);
+      const distro: typeof import("../../src/index.js") = await import(/* @vite-ignore */ url.href);
+      const nativeFetch = globalThis.fetch.bind(globalThis);
+      const transport = vi.fn(nativeFetch);
+      vi.stubGlobal("fetch", withoutSdkStats(transport));
+      instrumentation = new FetchInstrumentation();
+      xhrInstrumentation = new XhrInstrumentation();
+      const runId = crypto.randomUUID();
+      const ingestionEndpoint = `${inject("ingestionEndpoint")}${runId}`;
+      const sendPOST = vi.fn<SendPOSTFunction>((payload, complete) => {
+        const body = typeof payload.data === "string" ? payload.data : new Uint8Array(payload.data);
+        if (transportMode === "xhrOverride") {
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", payload.urlString);
+          xhr.timeout = payload.timeout ?? 0;
+          for (const [name, value] of Object.entries(payload.headers ?? {})) {
+            xhr.setRequestHeader(name, value);
+          }
+          xhr.onload = () =>
+            complete(
+              xhr.status,
+              { "content-type": xhr.getResponseHeader("content-type") ?? "" },
+              xhr.responseText,
+            );
+          xhr.onerror = xhr.ontimeout = () => complete(0, {});
+          xhr.send(body);
+          return;
+        }
+        // Use the startup-patched Fetch/XHR APIs, not the uninstrumented capture reader.
+        void globalThis
+          .fetch(payload.urlString, { method: "POST", headers: payload.headers, body })
+          .then(async (response) => {
+            complete(response.status, Object.fromEntries(response.headers), await response.text());
+          })
+          .catch(() => complete(0, {}));
+      });
+      const pipeline = createInMemoryPipeline();
+      handle = await distro.useMicrosoftOpenTelemetry({
+        ...pipeline.options,
+        azureMonitor: {
+          connectionString:
+            `InstrumentationKey=${TEST_INSTRUMENTATION_KEY};` +
+            `IngestionEndpoint=${ingestionEndpoint}`,
+          corsPolicy: "same-site",
+          customHeaders: [{ header: "X-Test-Context", value: runId }],
+          httpXHROverride: { sendPOST },
+          alwaysUseXhrOverride: transportMode !== "native",
+        },
+        instrumentations: [instrumentation, xhrInstrumentation],
+        pageView: { enabled: false },
+      });
+      expect(instrumentation.isEnabled()).toBe(true);
+      expect(xhrInstrumentation.isEnabled()).toBe(true);
+      trace.getTracer("sender-test").startSpan("application").end();
+      logs.getLogger("sender-test").emit({ body: "application log" });
+
+      for (let round = 0; round < 4; round++) {
+        await handle.forceFlush();
+        // Allow instrumented response bodies to finish before looking for export feedback.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await pipeline.forceFlush();
+
+      expect(sendPOST).toHaveBeenCalledTimes(transportMode === "native" ? 0 : 2);
+      expect(transport).toHaveBeenCalledTimes(transportMode === "xhrOverride" ? 0 : 2);
+      for (const [payload, , sync] of sendPOST.mock.calls) {
+        expect(payload.urlString).toBe(`${ingestionEndpoint}/v2/track`);
+        expect(payload.data).toBeTypeOf("string");
+        expect(payload).not.toHaveProperty("timeout");
+        expect(payload.disableXhrSync).toBe(false);
+        expect(payload.disableFetchKeepAlive).toBe(false);
+        expect(sync).toBe(false);
+      }
+      expect(pipeline.spanExporter.getFinishedSpans().map((span) => span.name)).toEqual([
+        "application",
+      ]);
+      expect(pipeline.logExporter.getFinishedLogRecords().map((record) => record.body)).toEqual([
+        "application log",
+      ]);
+      expect(isTracingSuppressed(context.active())).toBe(false);
+      const captured: AzureMonitorEnvelope[] = await nativeFetch(
+        `${new URL(ingestionEndpoint).origin}/captured?runId=${runId}`,
+      ).then((response) => response.json());
+      const headers = await nativeFetch(
+        `${new URL(ingestionEndpoint).origin}/captured-headers?runId=${runId}`,
+      ).then((response) => response.json());
+      expect(headers).toEqual(Array(2).fill({ context: runId, corsPolicy: "same-site" }));
+      expect(captured).toHaveLength(2);
+      expect(captured).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            data: expect.objectContaining({
+              baseType: "RemoteDependencyData",
+              baseData: expect.objectContaining({ name: "application" }),
+            }),
+          }),
+          expect.objectContaining({
+            data: expect.objectContaining({
+              baseType: "MessageData",
+              baseData: expect.objectContaining({ message: "application log" }),
+            }),
+          }),
+        ]),
+      );
     },
   );
 

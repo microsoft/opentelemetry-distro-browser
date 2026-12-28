@@ -2,8 +2,18 @@
 // Licensed under the MIT License.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_BEACON_BODY_SIZE, MAX_RETRY_WAIT_MS } from "../../../src/exporter/constants.js";
+import {
+  MAX_BEACON_BODY_SIZE,
+  MAX_FLUSH_WAIT_MS,
+  MAX_RETRY_WAIT_MS,
+} from "../../../src/exporter/constants.js";
 import { Sender } from "../../../src/exporter/sender.js";
+import type {
+  IPayloadData,
+  IXHROverride,
+  OnCompleteCallback,
+  SendPOSTFunction,
+} from "../../../src/index.js";
 import type { AzureMonitorEnvelope } from "../../../src/exporter/telemetryModels.js";
 import { installFakeClock } from "../../fixtures/clock.js";
 
@@ -13,6 +23,411 @@ afterEach(() => {
 });
 
 describe("Sender", () => {
+  it.each([false, true])(
+    "prefers native transports by default (unloading: %s)",
+    async (unloading) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const sendPOST = vi.fn<SendPOSTFunction>();
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        httpXHROverride: { sendPOST },
+      });
+      try {
+        await expect(
+          sender.send({ body: new Uint8Array(), contentType: "application/json", unloading }),
+        ).resolves.toMatchObject({ transport: "fetch" });
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(sendPOST).not.toHaveBeenCalled();
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "forces the captured override and receiver without native fallbacks (unloading: %s)",
+    async (unloading) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const beacon = vi.fn<typeof navigator.sendBeacon>();
+      const sendPOST = vi.fn<SendPOSTFunction>(function (
+        this: IXHROverride,
+        payload,
+        complete,
+        sync,
+      ) {
+        expect(this).toBe(override);
+        expect(sync).toBe(unloading);
+        expect(payload.urlString).toBe("https://example.test/v2/track");
+        expect(payload.data).toBe("telemetry ✓");
+        expect(payload).not.toHaveProperty("timeout");
+        expect(payload.disableXhrSync).toBe(false);
+        expect(payload.disableFetchKeepAlive).toBe(false);
+        expect(payload.headers).toEqual({
+          "content-type": "application/json",
+          "x-route": "captured",
+          "x-set-cross-origin-resource-policy": "same-site",
+        });
+        complete(200, { "Retry-After": "2" }, "accepted");
+        complete(500, {}, "duplicate ignored");
+        throw new Error("throw after completion is ignored");
+      });
+      const override = { sendPOST };
+      const options = {
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        sendBeacon: beacon,
+        httpXHROverride: override,
+        alwaysUseXhrOverride: true,
+        corsPolicy: "same-site" as const,
+        customHeaders: [{ header: "X-Route", value: "captured" }],
+      };
+      const sender = new Sender(options);
+      override.sendPOST = vi.fn();
+      options.alwaysUseXhrOverride = false;
+      const body = new TextEncoder().encode("telemetry ✓");
+      const dispatched = vi.fn();
+      try {
+        await expect(
+          sender.send({ body, contentType: "application/json", unloading, onDispatch: dispatched }),
+        ).resolves.toEqual({
+          transport: "override",
+          statusCode: 200,
+          result: "accepted",
+          retryAfterMs: 2000,
+        });
+        expect(sendPOST).toHaveBeenCalledOnce();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(beacon).not.toHaveBeenCalled();
+        // Invoking arbitrary customer code is not proof the browser accepted an unload request.
+        expect(dispatched).not.toHaveBeenCalled();
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([undefined, null, {}, { sendPOST: true }])(
+    "ignores invalid override %j even when forced",
+    async (httpXHROverride) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        httpXHROverride: httpXHROverride as unknown as IXHROverride,
+        alwaysUseXhrOverride: true,
+      });
+      try {
+        await sender.send({ body: new Uint8Array(), contentType: "application/json" });
+        expect(fetch).toHaveBeenCalledOnce();
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "uses the override when native transports are unavailable (unloading: %s)",
+    async (unloading) => {
+      vi.stubGlobal("fetch", undefined);
+      const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => complete(204, {}));
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        disableBeacon: true,
+        httpXHROverride: { sendPOST },
+      });
+      try {
+        await expect(
+          sender.send({ body: new Uint8Array(), contentType: "application/json", unloading }),
+        ).resolves.toMatchObject({ transport: "override", statusCode: 204 });
+        expect(sendPOST.mock.calls[0][2]).toBe(unloading);
+        expect(sendPOST.mock.calls[0][0].disableFetchKeepAlive).toBe(true);
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it("reports unavailable Fetch keepalive without changing native selection", async () => {
+    vi.stubGlobal("Request", class Request {});
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      fetch,
+      httpXHROverride: { sendPOST },
+      alwaysUseXhrOverride: true,
+    });
+    try {
+      await sender.send({ body: new Uint8Array(), contentType: "application/json" });
+      expect(sendPOST.mock.calls[0][0].disableFetchKeepAlive).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it("prefers available Beacon over an unforced override when Fetch is unavailable", async () => {
+    vi.stubGlobal("fetch", undefined);
+    const sendPOST = vi.fn<SendPOSTFunction>();
+    const sendBeacon = vi.fn<typeof navigator.sendBeacon>().mockReturnValue(true);
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      sendBeacon,
+      httpXHROverride: { sendPOST },
+    });
+    try {
+      await expect(
+        sender.send({ body: new Uint8Array(), contentType: "application/json", unloading: true }),
+      ).resolves.toEqual({ transport: "beacon" });
+      expect(sendPOST).not.toHaveBeenCalled();
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it("does not consume native keepalive capacity for forced overrides", async () => {
+    const complete: OnCompleteCallback[] = [];
+    const sendPOST: SendPOSTFunction = (_payload, callback) => {
+      complete.push(callback);
+    };
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      httpXHROverride: { sendPOST },
+      alwaysUseXhrOverride: true,
+    });
+    const nativeFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+    const native = new Sender({ endpoint: "https://example.test/v2/track", fetch: nativeFetch });
+    const request = {
+      body: new Uint8Array(60 * 1024),
+      contentType: "application/json",
+      unloading: true,
+    };
+    const pending = sender.send(request);
+    try {
+      await native.send(request);
+      expect(nativeFetch.mock.calls[0][1]?.keepalive).toBe(true);
+      complete[0](200, {});
+      await pending;
+    } finally {
+      complete[0](200, {});
+      await pending;
+      sender.dispose();
+      native.dispose();
+    }
+  });
+
+  it("preserves compression and custom-header exclusions in override payloads", async () => {
+    const payloads: IPayloadData[] = [];
+    const sender = new Sender({
+      endpoint: "https://dc.services.visualstudio.com/v2/track",
+      alwaysUseXhrOverride: true,
+      corsPolicy: "cross-origin",
+      customHeaders: [{ header: "X-Route", value: "excluded" }],
+      httpXHROverride: {
+        sendPOST(payload, complete) {
+          payloads.push(payload);
+          complete(200, {});
+        },
+      },
+    });
+    const body = new TextEncoder().encode("telemetry");
+    try {
+      await sender.send({ body, contentType: "application/json" });
+      await expect(decompress(payloads[0].data as Uint8Array<ArrayBuffer>)).resolves.toEqual(body);
+      expect(payloads[0].headers).toEqual({
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "x-set-cross-origin-resource-policy": "cross-origin",
+      });
+      await sender.send({ body, contentType: "application/json", unloading: true });
+      expect(payloads[1].data).toBe("telemetry");
+      expect(payloads[1].headers).not.toHaveProperty("content-encoding");
+      vi.stubGlobal("CompressionStream", undefined);
+      await sender.send({ body, contentType: "application/json" });
+      expect(payloads[2].data).toBe("telemetry");
+      expect(payloads[2].headers).not.toHaveProperty("content-encoding");
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it.each(["throw", "reject"])(
+    "propagates override %s failures without native fallback",
+    async (failure) => {
+      const error = new Error("custom failure");
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const sendBeacon = vi.fn<typeof navigator.sendBeacon>();
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        sendBeacon,
+        alwaysUseXhrOverride: true,
+        httpXHROverride: {
+          sendPOST() {
+            if (failure === "throw") throw error;
+            return Promise.reject(error);
+          },
+        },
+      });
+      try {
+        await expect(
+          sender.send({ body: new Uint8Array(), contentType: "application/json", unloading: true }),
+        ).rejects.toBe(error);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(sendBeacon).not.toHaveBeenCalled();
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "waits beyond the flush deadline for a custom callback (aborted: %s)",
+    async (aborted) => {
+      const clock = installFakeClock();
+      let complete!: OnCompleteCallback;
+      const controller = new AbortController();
+      const response = vi.fn();
+      const settled = vi.fn();
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        alwaysUseXhrOverride: true,
+        httpXHROverride: {
+          sendPOST(payload, callback) {
+            expect(payload).not.toHaveProperty("timeout");
+            complete = callback;
+            return Promise.resolve(true);
+          },
+        },
+      });
+      const pending = sender
+        .send({
+          body: new Uint8Array(),
+          contentType: "application/json",
+          signal: controller.signal,
+          onResponse: response,
+        })
+        .then(settled, settled);
+      try {
+        await clock.advance(MAX_FLUSH_WAIT_MS * 2);
+        expect(complete).toBeTypeOf("function");
+        expect(settled).not.toHaveBeenCalled();
+        expect(response).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+        if (aborted) controller.abort();
+        else complete(200, {}, "accepted");
+        await pending;
+        expect(settled).toHaveBeenCalledExactlyOnceWith(
+          aborted
+            ? expect.objectContaining({ name: "AbortError" })
+            : { transport: "override", statusCode: 200, result: "accepted" },
+        );
+        complete(200, {});
+        expect(response).toHaveBeenCalledTimes(aborted ? 0 : 1);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it("feeds network failures, partial success and response headers into the retry pipeline", async () => {
+    const envelopes = [{ name: "accepted" }, { name: "retried" }] as AzureMonitorEnvelope[];
+    const payloads: IPayloadData[] = [];
+    const partial = vi.fn();
+    const delay = vi.fn(async () => {});
+    const sendPOST = vi.fn<SendPOSTFunction>((payload, complete) => {
+      payloads.push(payload);
+      if (payloads.length === 1) complete(0, {});
+      else if (payloads.length === 2)
+        complete(
+          206,
+          {},
+          JSON.stringify({
+            itemsReceived: 2,
+            itemsAccepted: 1,
+            errors: [{ index: 1, statusCode: 503, message: "retry" }],
+          }),
+        );
+      else complete(200, {}, "done");
+    });
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      alwaysUseXhrOverride: true,
+      httpXHROverride: { sendPOST },
+      delay,
+      random: () => 0,
+    });
+    try {
+      await expect(
+        sender.send({
+          body: new TextEncoder().encode(JSON.stringify(envelopes)),
+          envelopes,
+          contentType: "application/json",
+          onPartial: partial,
+        }),
+      ).resolves.toMatchObject({ transport: "override", statusCode: 200, result: "done" });
+      expect(payloads.map((payload) => JSON.parse(payload.data as string) as unknown)).toEqual([
+        envelopes,
+        envelopes,
+        [envelopes[1]],
+      ]);
+      expect(partial).toHaveBeenCalledExactlyOnceWith([envelopes[1]]);
+      expect(delay).toHaveBeenCalledTimes(2);
+    } finally {
+      sender.dispose();
+    }
+  });
+
+  it.each([NaN, Infinity, -1, 99, 200.5, 600])(
+    "rejects invalid HTTP status %s without marking the batch delivered",
+    async (status) => {
+      const onResponse = vi.fn();
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        alwaysUseXhrOverride: true,
+        httpXHROverride: {
+          sendPOST(_payload, complete) {
+            complete(status, {});
+          },
+        },
+      });
+      try {
+        await expect(
+          sender.send({ body: new Uint8Array(), contentType: "application/json", onResponse }),
+        ).rejects.toThrow("invalid HTTP status");
+        expect(onResponse).not.toHaveBeenCalled();
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it("honors Retry-After returned by an override", async () => {
+    const clock = installFakeClock();
+    let count = 0;
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      alwaysUseXhrOverride: true,
+      httpXHROverride: {
+        sendPOST(_payload, complete) {
+          complete(++count === 1 ? 429 : 200, { "Retry-After": "2" });
+        },
+      },
+    });
+    const pending = sender.send({ body: new Uint8Array(), contentType: "application/json" });
+    try {
+      await clock.advance(1999);
+      expect(count).toBe(1);
+      await clock.advance(1);
+      await expect(pending).resolves.toMatchObject({ statusCode: 200 });
+      expect(count).toBe(2);
+    } finally {
+      sender.dispose();
+    }
+  });
+
   it.each(["same-origin", "same-site", "cross-origin"] as const)(
     "captures CORP policy %s for normal and keepalive Fetch without changing request mode",
     async (corsPolicy) => {

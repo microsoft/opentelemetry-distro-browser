@@ -8,8 +8,10 @@ import { isUnloading } from "../../../src/exporter/common.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   useMicrosoftOpenTelemetry,
+  type IXHROverride,
   type MicrosoftOpenTelemetryBrowser,
   type MicrosoftOpenTelemetryBrowserOptions,
+  type SendPOSTFunction,
 } from "../../../src/index.js";
 import type { AzureMonitorEnvelope } from "../../../src/exporter/telemetryModels.js";
 import { installFakeClock } from "../../fixtures/clock.js";
@@ -75,55 +77,90 @@ async function start(options: MicrosoftOpenTelemetryBrowserOptions) {
   return { handle, fetch, envelopes: async () => (await Promise.all(bodies)).flat() };
 }
 
-it("returns before resolution and bounds traces and logs together before batching", async () => {
-  installFakeClock();
-  const pending = deferred();
-  const customHeaders = [{ header: "X-Route", value: "captured" }];
-  const azureMonitor = {
-    connectionString: pending.promise,
-    initInMemoMaxSize: 2,
-    customHeaders,
-    corsPolicy: "same-site" as "same-site" | "cross-origin",
-  };
-  const customSpan = { onStart() {}, onEnd: vi.fn(), async forceFlush() {}, async shutdown() {} };
-  const customLog = { onEmit: vi.fn(), async forceFlush() {}, async shutdown() {} };
-  const starting = start({
-    azureMonitor,
-    spanProcessors: [customSpan],
-    logRecordProcessors: [customLog],
-  });
-  azureMonitor.corsPolicy = "cross-origin";
-  customHeaders[0].value = "changed during initialization";
-  const result = await starting;
-  customHeaders.push({ header: "X-Late", value: "not captured" });
-  const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
-  trace.getTracer("startup").startSpan("retained span").end();
-  logs.getLogger("startup").emit({ body: "retained log" });
-  logs.getLogger("startup").emit({ body: "overflow" });
-  expect(customSpan.onEnd).toHaveBeenCalledOnce();
-  expect(customLog.onEmit).toHaveBeenCalledTimes(2);
-  await result.handle.forceFlush();
-  expect(result.fetch).not.toHaveBeenCalled();
-  expect(warn).toHaveBeenCalledWith("Telemetry startup queue full; dropping new items");
-  pending.resolve(connectionString);
-  await Promise.resolve();
-  await result.handle.forceFlush();
-  const envelopes = await result.envelopes();
-  expect(envelopes).toHaveLength(2);
-  expect(envelopes.map((item) => item.iKey)).toEqual(
-    Array(2).fill("00000000-0000-0000-0000-000000000000"),
-  );
-  expect(envelopes[0].data.baseData).toMatchObject({ name: "retained span" });
-  expect(envelopes[1].data.baseData).toMatchObject({ message: "retained log" });
-  logs.getLogger("startup").emit({ body: "after resolution" });
-  await result.handle.forceFlush();
-  expect(await result.envelopes()).toHaveLength(3);
-  for (const [, init] of result.fetch.mock.calls) {
-    expect(new Headers(init?.headers).get("x-route")).toBe("captured");
-    expect(new Headers(init?.headers).has("x-late")).toBe(false);
-    expect(new Headers(init?.headers).get("x-set-cross-origin-resource-policy")).toBe("same-site");
-  }
-});
+it.each([false, true])(
+  "returns before resolution and bounds traces and logs together before batching (forced override: %s)",
+  async (alwaysUseXhrOverride) => {
+    installFakeClock();
+    const pending = deferred();
+    const sendPOST = vi.fn<SendPOSTFunction>(async function (
+      this: IXHROverride,
+      payload,
+      complete,
+    ) {
+      const response = await globalThis.fetch(payload.urlString, {
+        method: "POST",
+        headers: payload.headers,
+        body:
+          typeof payload.data === "string" ? payload.data : new TextDecoder().decode(payload.data),
+      });
+      complete(response.status, Object.fromEntries(response.headers), await response.text());
+      return true;
+    });
+    const httpXHROverride = { sendPOST };
+    const changedMethod = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const replacementMethod = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const customHeaders = [{ header: "X-Route", value: "captured" }];
+    const azureMonitor = {
+      connectionString: pending.promise,
+      initInMemoMaxSize: 2,
+      customHeaders,
+      corsPolicy: "same-site" as "same-site" | "cross-origin",
+      httpXHROverride,
+      alwaysUseXhrOverride,
+    };
+    const customSpan = { onStart() {}, onEnd: vi.fn(), async forceFlush() {}, async shutdown() {} };
+    const customLog = { onEmit: vi.fn(), async forceFlush() {}, async shutdown() {} };
+    const starting = start({
+      azureMonitor,
+      spanProcessors: [customSpan],
+      logRecordProcessors: [customLog],
+    });
+    httpXHROverride.sendPOST = changedMethod;
+    azureMonitor.httpXHROverride = { sendPOST: replacementMethod };
+    azureMonitor.alwaysUseXhrOverride = !alwaysUseXhrOverride;
+    azureMonitor.corsPolicy = "cross-origin";
+    customHeaders[0].value = "changed during initialization";
+    const result = await starting;
+    customHeaders.push({ header: "X-Late", value: "not captured" });
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    trace.getTracer("startup").startSpan("retained span").end();
+    logs.getLogger("startup").emit({ body: "retained log" });
+    logs.getLogger("startup").emit({ body: "overflow" });
+    expect(customSpan.onEnd).toHaveBeenCalledOnce();
+    expect(customLog.onEmit).toHaveBeenCalledTimes(2);
+    await result.handle.forceFlush();
+    expect(result.fetch).not.toHaveBeenCalled();
+    expect(sendPOST).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("Telemetry startup queue full; dropping new items");
+    pending.resolve(connectionString);
+    await Promise.resolve();
+    await result.handle.forceFlush();
+    const envelopes = await result.envelopes();
+    expect(envelopes).toHaveLength(2);
+    expect(envelopes.map((item) => item.iKey)).toEqual(
+      Array(2).fill("00000000-0000-0000-0000-000000000000"),
+    );
+    expect(envelopes[0].data.baseData).toMatchObject({ name: "retained span" });
+    expect(envelopes[1].data.baseData).toMatchObject({ message: "retained log" });
+    logs.getLogger("startup").emit({ body: "after resolution" });
+    await result.handle.forceFlush();
+    expect(await result.envelopes()).toHaveLength(3);
+    expect(sendPOST).toHaveBeenCalledTimes(
+      alwaysUseXhrOverride ? result.fetch.mock.calls.length : 0,
+    );
+    for (const receiver of sendPOST.mock.contexts) expect(receiver).toBe(httpXHROverride);
+    for (const [, , sync] of sendPOST.mock.calls) expect(sync).toBe(false);
+    expect(changedMethod).not.toHaveBeenCalled();
+    expect(replacementMethod).not.toHaveBeenCalled();
+    for (const [, init] of result.fetch.mock.calls) {
+      expect(new Headers(init?.headers).get("x-route")).toBe("captured");
+      expect(new Headers(init?.headers).has("x-late")).toBe(false);
+      expect(new Headers(init?.headers).get("x-set-cross-origin-resource-policy")).toBe(
+        "same-site",
+      );
+    }
+  },
+);
 
 it.each(["timeout", "rejected", "invalid"] as const)(
   "disables Azure Monitor after %s and ignores late resolution",

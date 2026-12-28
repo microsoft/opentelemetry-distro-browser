@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AzureMonitorExportClient, type AzureMonitorOptions } from "../../../src/exporter/base.js";
 import { beginUnloading, endUnloading } from "../../../src/exporter/common.js";
 import { MAX_BEACON_BODY_SIZE } from "../../../src/exporter/constants.js";
+import type { OnCompleteCallback, SendPOSTFunction } from "../../../src/index.js";
 import {
   MAX_SESSION_BUFFER_AGE_MS,
   MAX_SESSION_BUFFER_LENGTH,
@@ -425,6 +426,42 @@ describe("Azure Monitor sessionStorage buffer", () => {
     await expect(original).resolves.toMatchObject({ code: ExportResultCode.FAILED });
     expect(bufferKeys()).toEqual([]);
   });
+
+  it.each([200, 503])(
+    "keeps a custom unload pending for handoff and ignores late status %s after adoption",
+    async (status) => {
+      let complete!: OnCompleteCallback;
+      const sendPOST = vi.fn<SendPOSTFunction>((_payload, callback) => {
+        complete = callback;
+      });
+      const client = createClient({ httpXHROverride: { sendPOST }, alwaysUseXhrOverride: true });
+      let original: Promise<ExportResult>;
+      beginUnloading();
+      try {
+        original = exportAsync(client, [envelope("custom handoff")]);
+      } finally {
+        endUnloading();
+      }
+      try {
+        expect(sendPOST).toHaveBeenCalledOnce();
+        // A custom call is not a native dispatch receipt: the next page must be able to replay it.
+        expect(bufferKeys()).toHaveLength(1);
+        hidePage();
+        loadPage();
+        const fetch = stubFetch();
+        await createClient().forceFlush();
+        expect(sentNames(fetch)).toEqual([["custom handoff"]]);
+        restorePage();
+        complete(status, {});
+        await original;
+        expect(sendPOST).toHaveBeenCalledOnce();
+        expect(bufferKeys()).toEqual([]);
+      } finally {
+        complete(200, {});
+        await original;
+      }
+    },
+  );
 
   it("stops retrying telemetry another document adopted", async () => {
     const firstFetch = stubFetch(

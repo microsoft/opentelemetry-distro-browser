@@ -43,6 +43,7 @@ export class AzureMonitorLogRecordExporter implements LogRecordExporter {
 
 // @public
 export interface AzureMonitorOptions<TConnectionString extends string | Promise<string> = string> {
+    readonly alwaysUseXhrOverride?: boolean;
     readonly connectionString: TConnectionString;
     readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
     readonly customHeaders?: readonly {
@@ -50,6 +51,7 @@ export interface AzureMonitorOptions<TConnectionString extends string | Promise<
         readonly value: string;
     }[];
     readonly disableBeacon?: boolean;
+    readonly httpXHROverride?: IXHROverride;
     readonly initInMemoMaxSize?: number;
     readonly initTimeOut?: number;
     readonly sdkStats?: AzureMonitorSdkStatsOptions;
@@ -93,6 +95,27 @@ export interface BrowserInstrumentation {
 
 // @public
 export type BrowserNativeInstrumentation = ConsoleInstrumentation | ErrorsInstrumentation | FetchInstrumentation | NavigationInstrumentation | NavigationTimingInstrumentation | ResourceTimingInstrumentation | UserActionInstrumentation | WebVitalsInstrumentation | XhrInstrumentation;
+
+// @public
+export interface IPayloadData {
+    data: Uint8Array | string;
+    disableFetchKeepAlive?: boolean;
+    disableXhrSync?: boolean;
+    // (undocumented)
+    headers?: {
+        [name: string]: string;
+    };
+    sendReason?: number;
+    timeout?: number;
+    // (undocumented)
+    urlString: string;
+}
+
+// @public
+export interface IXHROverride {
+    // (undocumented)
+    sendPOST: SendPOSTFunction;
+}
 
 // @public
 export interface MicrosoftOpenTelemetryBrowser {
@@ -252,6 +275,11 @@ export interface MicrosoftOpenTelemetryBrowserUserContext {
 }
 
 // @public
+export type OnCompleteCallback = (status: number, headers: {
+    [headerName: string]: string;
+}, response?: string, payload?: IPayloadData) => void;
+
+// @public
 export const OPENTELEMETRY_BROWSER_VERSION: string;
 
 // @public
@@ -266,6 +294,9 @@ export interface PageViewInstrumentationConfig {
     readonly useNavigationApiIfAvailable?: boolean;
     readonly useServerTraceContext?: boolean;
 }
+
+// @public
+export type SendPOSTFunction = (payload: IPayloadData, oncomplete: OnCompleteCallback, sync?: boolean) => void | PromiseLike<boolean>;
 
 // @public
 export function useMicrosoftOpenTelemetry(options?: MicrosoftOpenTelemetryBrowserOptions): Promise<MicrosoftOpenTelemetryBrowser>;
