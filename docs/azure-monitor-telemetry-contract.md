@@ -1,11 +1,11 @@
 # Azure Monitor telemetry contract: v1
 
-This is the initial wire baseline for the `0.1.0-beta.2` development branch, with
-`@opentelemetry/browser-instrumentation` pinned to `0.12.1`. It describes JSON sent by the
-distribution's Azure Monitor exporters, not the OpenTelemetry input records, service-side
-columns, or a guarantee about previously published beta artifacts. The
-[event catalogue](event-catalogue.md) gives collection context for the published beta's older
-instrumentation dependency; use this document for the current wire keys.
+This baseline describes JSON produced by the Azure Monitor exporters in the repository's
+`0.1.0-beta.2` development source, with `@opentelemetry/browser-instrumentation` pinned to `0.12.1`
+and transitive dependencies resolved by the repository lockfile. It does not describe Azure
+Monitor query columns, establish parity with the Application Insights JavaScript SDK, or describe
+previously published beta artifacts. The [event catalogue](event-catalogue.md) describes
+collection with an earlier instrumentation pin.
 
 Keep the field names, types and destinations below across OpenTelemetry upgrades. `?` denotes a
 field that may be absent. Feature options, browser APIs, record content and field-size limits
@@ -40,7 +40,10 @@ affect presence. Application-defined attributes are not a fixed set of keys.
 
 Fields below are in `data.baseData`, in addition to `ver` and any applicable custom fields.
 Durations in the dedicated Azure Monitor time-span fields are strings. Codes, IDs, names, URLs
-and messages are strings; `success` and `hasFullStack` are booleans.
+and messages are strings; `success` and `hasFullStack` are booleans. The exporter limits
+`EventData.name` to 512 UTF-16 code units. A page-visit log with an invalid duration can become
+`EventData`, but its visit duration, page name, page-view ID and URL are still omitted from the
+custom fields.
 
 | Source                                                                                  | `baseType` / envelope name suffix                 | Dedicated fields                                                                                                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -55,7 +58,7 @@ and messages are strings; `success` and `hasFullStack` are booleans.
 
 ## Built-in custom field keys and mapping decisions
 
-The v1 decision is to **keep** the keys that already reach Azure Monitor and retain the existing
+The v1 decision is to **keep** the keys already sent in Azure Monitor requests and retain the existing
 projections. This document does not rename upstream fields. Where a table uses a prefix with a
 list of suffixes, prepend that prefix to each suffix to get the full key.
 
@@ -71,7 +74,7 @@ list of suffixes, prepend that prefix to each suffix to get the full key.
 | `browser.resource_timing`                        | `url.full`, `browser.resource_timing.initiator_type`, `browser.resource_timing.next_hop_protocol?`, `browser.resource_timing.render_blocking_status?`                                                               | Shared timing measurements plus `browser.resource_timing.redirect_start`, `browser.resource_timing.redirect_end`, `browser.resource_timing.worker_start`.                                                                                                                             | Performance fields depend on browser support and timing permissions.                                                                                                                                                                                                                                |
 | `browser.user_action.click`                      | `browser.mouse_event.button`, `browser.tag_name`, `browser.css_selector`, `browser.element.attributes`                                                                                                              | `browser.page.x`, `browser.page.y`                                                                                                                                                                                                                                                    | `browser.element.attributes` is a JSON string containing the collected element attributes, not separate dimensions.                                                                                                                                                                                 |
 | `browser.click` (Click Analytics)                | `url.full?`, `url.referrer?`, `browser.page_view.name?`; under `browser.click.`: `name?`, `page_type?`, `target_url?`, `action_type?`, `behavior?` (string), `coordinates?`, `content?`, `parent_id?`, `properties` | `browser.click.time_to_action?`, `browser.click.behavior?` (numeric)                                                                                                                                                                                                                  | `browser.click.content` and `browser.click.properties` contain serialized payloads. The same behavior key lands in only one map, based on its input type.                                                                                                                                           |
-| `browser.web_vital`                              | Under `browser.web_vital.`: `name`, `rating`, `id`, `navigation_type`, `navigation_url?`                                                                                                                            | Under `browser.web_vital.`: `value`, `delta`, `navigation_id?`                                                                                                                                                                                                                        | Keep the numeric navigation ID when the library supplies one; URL requires enabled and supported soft-navigation reporting. Raw attribution is a log body and isn't included in `EventData`.                                                                                                        |
+| `browser.web_vital`                              | Under `browser.web_vital.`: `name`, `rating`, `id`, `navigation_type`, `navigation_url?`                                                                                                                            | Under `browser.web_vital.`: `value`, `delta`, `navigation_id?`                                                                                                                                                                                                                        | Keep the numeric navigation ID when the library supplies a nonzero ID; URL requires enabled and supported soft-navigation reporting. Raw attribution is a log body and isn't included in `EventData`.                                                                                               |
 | Manual telemetry                                 | Application-defined string or serialized attribute values                                                                                                                                                           | Application-defined finite numeric attributes                                                                                                                                                                                                                                         | Same projection rules apply; arbitrary application keys and event names are not fixed by this contract.                                                                                                                                                                                             |
 
 Shared measurements use the `browser.resource_timing.` prefix: `duration`, `fetch_start`,
@@ -81,9 +84,9 @@ Shared measurements use the `browser.resource_timing.` prefix: `duration`, `fetc
 
 ## Separate diagnostic envelopes
 
-These are not emitted by the browser instrumentations above. Their existing suites cover them
-separately: [loader failures](../test/integration/cdnSnippet.test.ts) and
-[SDK Stats](../test/integration/sdkStats.test.ts).
+These are separate from the browser instrumentation output and are not part of the snapshots
+described below. See the [loader failure tests](../test/integration/cdnSnippet.test.ts) and
+[SDK Stats tests](../test/integration/sdkStats.test.ts) for separate checks.
 
 - The loader's `SDKLoadFailed` report uses `Microsoft.ApplicationInsights.Exception` /
   `ExceptionData`: `name`, `time`, `iKey`, `tags.ai.internal.sdkVersion`, `baseData.ver` and
@@ -102,9 +105,10 @@ separately: [loader failures](../test/integration/cdnSnippet.test.ts) and
 ## Verifying changes
 
 The [browser contract suite](../test/integration/azureMonitorContract.test.ts) sends telemetry to a
-local endpoint and compares the serialized envelopes, including any unexpected fields. It replaces
-volatile values such as generated IDs and durations without excluding their field names or
-types. Scenarios cover each built-in instrumentation, not every optional setting or browser API
-variant; for example, Web Vitals snapshots TTFB, not soft navigation. See the
-[dependency upgrade policy](dependency-policy.md#upgrade-policy) before changing an emitted field
-or accepting a snapshot diff.
+local endpoint and snapshots selected envelopes from the captured requests. It replaces volatile
+values such as generated IDs and durations and checks common tags and resource render-blocking
+status separately. It checks representative output, not every envelope sent, setting, or browser
+API variant. For example, the Web Vitals case uses controlled navigation timing to test TTFB, not
+soft navigation. A passing suite is not evidence that Azure Monitor stores the fields as sent.
+See the [dependency upgrade policy](dependency-policy.md#upgrade-policy) before changing an
+emitted field or accepting a snapshot diff.
