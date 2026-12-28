@@ -294,6 +294,18 @@ compatible upstream instrumentation instances yourself and pass them directly.
 Using Azure Monitor? [View Web Vitals in Application Insights](https://github.com/microsoft/opentelemetry-distro-browser/blob/main/docs/event-catalogue.md#view-web-vitals-in-application-insights)
 with an importable workbook for page-level trends or a quick query to verify collection.
 
+Once Web Vitals events are arriving in Application Insights, paste this prompt into Copilot Chat
+in Agent mode. No separate skill installation is required. Sign in to Azure CLI first with an
+account that can create workbooks in the destination resource group.
+
+```text
+Create a Browser Web Vitals workbook for my Application Insights resource.
+Read and follow the official workbook creation instructions at:
+https://github.com/microsoft/opentelemetry-distro-browser/blob/main/.github/skills/onboard-opentelemetry-browser/SKILL.md#create-a-browser-web-vitals-workbook
+Use the official workbook template. Ask me to confirm the destination and workbook name before
+creating anything, then return the Azure portal link to the new workbook.
+```
+
 ### OTLP and custom exporters
 
 The distribution exports to Azure Monitor when `azureMonitor` is set. It does not bundle an OTLP
