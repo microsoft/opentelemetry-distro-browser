@@ -435,6 +435,14 @@ and region group to drill down to pages, and use the rating breakdown to see the
 observations in each rating, including missing ratings. The workbook excludes tagged demo data
 by default; use **Data scope** to include it when testing with sample telemetry.
 
+Use final-only Web Vitals reporting for the workbook (leave `reportAllChanges` off). Interim
+reports for the same observation can share a timestamp, so the workbook cannot reliably identify
+the final value or rating when interim reports are present.
+
+Page drill-down requires an HTTP(S) URL on the Web Vitals event itself. The default setup may not
+record one. Observations without a page URL still count in the overall and group views; the
+workbook does not infer a page from the current SPA route.
+
 For a quick check without creating a workbook, open **Logs** on the destination **Application
 Insights** resource and run this query for the selected time range:
 
