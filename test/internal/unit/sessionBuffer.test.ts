@@ -246,6 +246,33 @@ describe("Azure Monitor offline delivery", () => {
     },
   );
 
+  it("pauses another client's replay as soon as a live Retry-After header arrives", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const response = new Response("", { status: 503, headers: { "Retry-After": "60" } });
+    let finishBody!: () => void;
+    const body = new Promise<string>((resolve) => {
+      finishBody = () => resolve("");
+    });
+    const readBody = vi.spyOn(response, "text").mockReturnValue(body);
+    let request = 0;
+    const fetch = stubFetch(() => (++request === 1 ? response : new Response("")));
+    const prefix = crypto.randomUUID();
+    const live = offlineClient(prefix);
+    const replay = offlineClient(prefix);
+    await exportAsync(replay, [envelope("queued")]);
+    online.mockReturnValue(true);
+    const liveExport = exportAsync(live, [envelope("live")]);
+    try {
+      await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+      await replay.forceFlush();
+      expect(sentNames(fetch)).toEqual([["live"]]);
+    } finally {
+      finishBody();
+      await liveExport;
+    }
+  });
+
   it.each([false, true])(
     "preserves a session batch after cleanup fails (durable removal also fails: %s)",
     async (rollbackFails) => {

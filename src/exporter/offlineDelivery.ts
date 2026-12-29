@@ -401,6 +401,11 @@ class OfflineDelivery implements OfflinePolicy {
           permanentErrors = count;
         },
         onRetryAfter: (deadline) => {
+          if (!replay && deadline > Math.max(retryAt ?? 0, Date.now())) {
+            // Queue publication before a later replay can acquire the lock, even if this live
+            // send eventually succeeds and never needs offline retention.
+            void this.#locked(() => this.#shareCooldown(deadline), true);
+          }
           retryAt = deadline;
           onRetryAfter?.(deadline);
         },
