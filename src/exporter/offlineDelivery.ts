@@ -6,6 +6,7 @@ import { ExportResultCode } from "@opentelemetry/core";
 import {
   OfflineStore,
   StorageProviders,
+  type OfflineBatch,
   type OfflineStoreOptions,
 } from "../storage/offlineStore.js";
 import { isRetriable } from "./breezeUtils.js";
@@ -35,9 +36,36 @@ export function createOfflineDelivery(
   return undefined;
 }
 
-// Best-effort cleanup across clients using this SDK copy, not across tabs or reloads.
-const acknowledgedBatches = new Set<string>();
-const MAX_ACKNOWLEDGED_BATCHES = 1_024;
+interface PendingUpdate {
+  readonly original: OfflineBatch;
+  readonly body: string;
+  readonly retryAt: number;
+}
+
+interface PendingSettlement {
+  readonly update: PendingUpdate | null;
+  readonly repairAt: number;
+  expiry?: ReturnType<typeof setTimeout>;
+}
+
+// Best-effort repair across clients using this SDK copy, not across tabs or reloads.
+// Null marks a batch that only needs removal.
+const pendingSettlements = new Map<string, PendingSettlement>();
+const MAX_PENDING_SETTLEMENTS = 1_024;
+
+function forgetSettlement(key: string): void {
+  clearTimeout(pendingSettlements.get(key)?.expiry);
+  pendingSettlements.delete(key);
+}
+
+function expireSettlement(key: string, settlement: PendingSettlement, delay: number): void {
+  const interval = Math.min(2_147_483_647, Math.max(0, delay));
+  settlement.expiry = setTimeout(() => {
+    if (pendingSettlements.get(key) !== settlement) return;
+    if (delay > interval) expireSettlement(key, settlement, delay - interval);
+    else forgetSettlement(key);
+  }, interval);
+}
 
 class OfflineDelivery implements OfflinePolicy {
   readonly #store: OfflineStore;
@@ -165,6 +193,8 @@ class OfflineDelivery implements OfflinePolicy {
   }
 
   async #replay(): Promise<true | number | undefined> {
+    const skipped = new Set<string>();
+    let repairAt = Infinity;
     // Let waiting writers run between batches, without allowing eviction during a send.
     for (let count = 0; count < 10; count++) {
       const state = await this.#locked(async () => {
@@ -181,30 +211,55 @@ class OfflineDelivery implements OfflinePolicy {
               return batches.map((batch) => ({ store, batch }));
             }),
           )
-        ).flat();
+        )
+          .flat()
+          .filter(({ batch }) => !skipped.has(batch.id))
+          .map((entry) => {
+            const key = this.#settlementKey(entry.batch.id);
+            return { ...entry, key, pending: pendingSettlements.get(key) };
+          });
         const entry = entries
           .filter(
-            ({ batch }) =>
-              acknowledgedBatches.has(this.#acknowledgementKey(batch.id)) ||
+            ({ batch, pending }) =>
+              pending !== undefined ||
               now - batch.createdAt >= this.#lifetime ||
               (batch.retryAt ?? 0) <= now,
           )
-          .sort((a, b) => a.batch.createdAt - b.batch.createdAt)[0];
+          .sort(
+            (a, b) =>
+              priority(a.pending) - priority(b.pending) || a.batch.createdAt - b.batch.createdAt,
+          )[0];
+        // Give an overdue repair the first slot; ready batches get the rest before repairs.
+        function priority(pending?: PendingSettlement): number {
+          if (!pending) return 0;
+          return count === 0 && pending.repairAt <= now
+            ? pending.repairAt - now - 1
+            : pending.repairAt;
+        }
         if (this.#stop.signal.aborted) return true;
         if (isUnloading()) return 5_000;
         if (!entry) {
-          if (!entries.length) return unavailable ? 60_000 : true;
           const next = entries.reduce(
             (deadline, { batch }) =>
               Math.min(deadline, batch.retryAt ?? now, batch.createdAt + this.#lifetime),
-            unavailable ? now + 60_000 : Infinity,
+            Math.min(repairAt, unavailable ? now + 60_000 : Infinity),
           );
-          return Math.max(1, next - now);
+          return next === Infinity ? true : Math.max(1, next - now);
         }
-        const { batch, store } = entry;
-        const key = this.#acknowledgementKey(batch.id);
+        const { batch, store, key } = entry;
+        let pending = entry.pending?.update;
+        if (
+          pending &&
+          (pending.original.body !== batch.body || pending.original.retryAt !== batch.retryAt)
+        ) {
+          // A different tab already changed the durable record. Do not overwrite its progress.
+          forgetSettlement(key);
+          pending = undefined;
+        }
+        const expired = now - batch.createdAt >= this.#lifetime;
+        if (pending === undefined && !expired && (batch.retryAt ?? 0) > now) return "next";
         const envelopes =
-          !acknowledgedBatches.has(key) && now - batch.createdAt < this.#lifetime
+          pending === undefined && !expired
             ? decode(batch.body, this.destination.instrumentationKey)
             : undefined;
         let retryAt: number | undefined;
@@ -213,26 +268,35 @@ class OfflineDelivery implements OfflinePolicy {
               retryAt = deadline;
             })
           : undefined;
-        if (outstanding === undefined) {
-          if (!(await store.remove(batch.id))) {
-            acknowledgedBatches.add(key);
-            if (acknowledgedBatches.size > MAX_ACKNOWLEDGED_BATCHES) {
-              const oldest = acknowledgedBatches.values().next();
-              if (!oldest.done) acknowledgedBatches.delete(oldest.value);
-            }
-            return 5_000;
+        const update =
+          outstanding === undefined
+            ? expired
+              ? null
+              : (pending ?? null)
+            : {
+                original: batch,
+                body: outstanding,
+                retryAt: Math.max(Date.now() + 5_000, retryAt ?? Date.now() + 60_000),
+              };
+        const settled = update
+          ? (await store.replace(batch.id, update.body, update.retryAt)) ||
+            (pending === undefined && (await store.replace(batch.id, update.body, update.retryAt)))
+          : await store.remove(batch.id);
+        if (settled) forgetSettlement(key);
+        else {
+          const nextRepair = Date.now() + (update ? 60_000 : 5_000);
+          forgetSettlement(key);
+          const settlement = { update, repairAt: nextRepair };
+          pendingSettlements.set(key, settlement);
+          expireSettlement(key, settlement, batch.createdAt + this.#lifetime - Date.now());
+          if (pendingSettlements.size > MAX_PENDING_SETTLEMENTS) {
+            const oldest = pendingSettlements.keys().next();
+            if (!oldest.done) forgetSettlement(oldest.value);
           }
-          acknowledgedBatches.delete(key);
-        } else {
-          const deadline = Math.max(Date.now() + 5_000, retryAt ?? Date.now() + 60_000);
-          if (
-            !(await store.replace(batch.id, outstanding, deadline)) &&
-            !(await store.replace(batch.id, outstanding, deadline))
-          ) {
-            // Delivery is best effort: a persistent storage failure can leave the old batch.
+          skipped.add(batch.id);
+          repairAt = Math.min(repairAt, nextRepair);
+          if (update && pending === undefined)
             diag.warn("Azure Monitor offline replay could not update a partially accepted batch.");
-            return 60_000;
-          }
         }
         return "next";
       });
@@ -241,7 +305,7 @@ class OfflineDelivery implements OfflinePolicy {
     return 5_000;
   }
 
-  #acknowledgementKey(id: string): string {
+  #settlementKey(id: string): string {
     return JSON.stringify([this.#lockName, id]);
   }
 

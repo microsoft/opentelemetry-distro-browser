@@ -197,18 +197,28 @@ describe("Azure Monitor offline delivery", () => {
     expect(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))).toEqual([item]);
   });
 
-  it("retries failed cleanup without resending an acknowledged batch from another client", async () => {
+  it("drains a healthy fallback while retrying failed cleanup without resending", async () => {
     const storage = new MemoryStorage();
     vi.stubGlobal("localStorage", storage);
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const fetch = stubFetch();
     const prefix = crypto.randomUUID();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const providers = [StorageProviders.LocalStorage, StorageProviders.SessionStorage];
+    const fallback = new OfflineStore(`${TEST_INSTRUMENTATION_KEY}|${endpoint}`, {
+      enabled: true,
+      storageKeyPrefix: prefix,
+      providers: [StorageProviders.SessionStorage],
+    });
     const first = offlineClient(prefix);
-    const second = offlineClient(prefix);
     expect(await exportAsync(first, [envelope("accepted")])).toMatchObject({
       code: ExportResultCode.SUCCESS,
     });
     await first.shutdown();
+    clock.mockReturnValue(now + 1);
+    expect(await fallback.add(JSON.stringify([envelope("fallback")]))).toEqual(expect.any(String));
+    const second = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, providers);
     const storedKey = storage.key(0);
     const removeItem = storage.removeItem.bind(storage);
     const remove = vi.spyOn(storage, "removeItem").mockImplementation((key) => {
@@ -218,17 +228,18 @@ describe("Azure Monitor offline delivery", () => {
     online.mockReturnValue(true);
     await second.forceFlush();
     expect(storage.length).toBe(1);
-    expect(sentNames(fetch)).toEqual([["accepted"]]);
+    expect(await fallback.read()).toEqual([]);
+    expect(sentNames(fetch)).toEqual([["accepted"], ["fallback"]]);
 
     await second.shutdown();
     const replacement = offlineClient(prefix);
     await replacement.forceFlush();
     expect(storage.length).toBe(1);
-    expect(sentNames(fetch)).toEqual([["accepted"]]);
+    expect(sentNames(fetch)).toEqual([["accepted"], ["fallback"]]);
     remove.mockRestore();
     await replacement.forceFlush();
     expect(storage.length).toBe(0);
-    expect(sentNames(fetch)).toEqual([["accepted"]]);
+    expect(sentNames(fetch)).toEqual([["accepted"], ["fallback"]]);
   });
 
   it("keeps only the retriable envelopes after partial acceptance and waits out Retry-After", async () => {
@@ -264,6 +275,68 @@ describe("Azure Monitor offline delivery", () => {
     clock.mockReturnValue(now + 60_001);
     await replacement.forceFlush();
     expect(sentNames(fetch)).toEqual([["accepted", "retry", "rejected"], ["retry"]]);
+  });
+
+  it.each([0, 10])("repairs a failed partial update with %i newer batches ready", async (ready) => {
+    const storage = new MemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    let request = 0;
+    const fetch = stubFetch(() =>
+      ++request === 1
+        ? breezeResponse(
+            [
+              { index: 1, statusCode: 503 },
+              { index: 2, statusCode: 400 },
+            ],
+            { "Retry-After": "60" },
+          )
+        : new Response(""),
+    );
+    const prefix = crypto.randomUUID();
+    const client = offlineClient(prefix);
+    expect(
+      await exportAsync(client, [envelope("accepted"), envelope("retry"), envelope("rejected")]),
+    ).toMatchObject({ code: ExportResultCode.SUCCESS });
+    const key = storage.key(0)!;
+    const original = storage.getItem(key);
+    const setItem = storage.setItem.bind(storage);
+    const write = vi.spyOn(storage, "setItem").mockImplementation((name, value) => {
+      if (name === key) throw new DOMException("Batch update failed", "QuotaExceededError");
+      setItem(name, value);
+    });
+    online.mockReturnValue(true);
+    await client.forceFlush();
+    expect(write.mock.calls.filter(([name]) => name === key)).toHaveLength(2);
+    expect(storage.getItem(key)).toBe(original);
+    await client.shutdown();
+
+    const replacement = offlineClient(prefix);
+    await replacement.forceFlush();
+    expect(sentNames(fetch)).toEqual([["accepted", "retry", "rejected"]]);
+    expect(storage.getItem(key)).toBe(original);
+    write.mockRestore();
+    if (ready === 0) {
+      await replacement.forceFlush();
+      expect(storage.getItem(key)).not.toBe(original);
+      expect(sentNames(fetch)).toEqual([["accepted", "retry", "rejected"]]);
+    }
+    clock.mockReturnValue(now + 60_001);
+    const store = new OfflineStore(`${TEST_INSTRUMENTATION_KEY}|${endpoint}`, {
+      enabled: true,
+      storageKeyPrefix: prefix,
+      providers: [StorageProviders.LocalStorage],
+    });
+    for (let index = 0; index < ready; index++) {
+      await store.add(JSON.stringify([envelope(`ready ${index}`)]));
+    }
+    await replacement.forceFlush();
+    expect(sentNames(fetch).slice(0, 2)).toEqual([["accepted", "retry", "rejected"], ["retry"]]);
+    await replacement.forceFlush();
+    expect(fetch).toHaveBeenCalledTimes(2 + ready);
+    expect(storage.getItem(key)).toBeNull();
   });
 
   it("reports a failed export if offline storage is unavailable", async () => {
