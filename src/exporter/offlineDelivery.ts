@@ -20,6 +20,7 @@ interface OfflineBackup {
   readonly owns: () => boolean;
   readonly retain: () => boolean;
   readonly settle: (body: string | undefined) => void;
+  readonly retire: () => boolean;
 }
 
 export function createOfflineDelivery(
@@ -67,11 +68,25 @@ function expireSettlement(key: string, settlement: PendingSettlement, delay: num
   }, interval);
 }
 
+function rememberSettlement(key: string, update: PendingUpdate | null, expiresAt: number): number {
+  forgetSettlement(key);
+  const repairAt = Date.now() + (update ? 60_000 : 5_000);
+  const settlement = { update, repairAt };
+  pendingSettlements.set(key, settlement);
+  expireSettlement(key, settlement, expiresAt - Date.now());
+  if (pendingSettlements.size > MAX_PENDING_SETTLEMENTS) {
+    const oldest = pendingSettlements.keys().next();
+    if (!oldest.done) forgetSettlement(oldest.value);
+  }
+  return repairAt;
+}
+
 class OfflineDelivery implements OfflinePolicy {
   readonly #store: OfflineStore;
   readonly #recovery: OfflineStore[];
   readonly #lockName: string;
   readonly #lifetime: number;
+  #cooldown = 0;
   readonly #stop = new AbortController();
   readonly #onOnline = (): void => {
     void this.replay();
@@ -108,19 +123,20 @@ class OfflineDelivery implements OfflinePolicy {
 
   async #save(body: string, retryAt?: number, backup?: OfflineBackup): Promise<boolean> {
     const saved = await this.#locked(async () => {
+      if (retryAt !== undefined) await this.#shareCooldown(retryAt);
       for (const store of [this.#store, ...this.#recovery]) {
         if (this.destination.signal.aborted || backup?.owns() === false) return false;
+        const createdAt = Date.now();
         const id = await store.add(body, 0, retryAt);
         if (id === undefined) continue;
-        if (backup) {
-          const owns = backup.owns();
-          if (owns) backup.settle(undefined);
-          if (!owns || backup.retain()) {
-            // The session copy was already adopted or could not be retired.
-            if (!(await store.remove(id)))
-              diag.warn("Azure Monitor offline delivery could not roll back a session handoff.");
-            return false;
+        if (backup && !backup.retire()) {
+          // The session copy was already adopted or could not be retired.
+          if (!(await store.remove(id))) {
+            rememberSettlement(this.#settlementKey(id), null, createdAt + this.#lifetime);
+            this.#scheduleReplay();
+            diag.warn("Azure Monitor offline delivery could not roll back a session handoff.");
           }
+          return false;
         }
         return true;
       }
@@ -153,6 +169,7 @@ class OfflineDelivery implements OfflinePolicy {
       id !== undefined && {
         owns: () => buffer.owns(id),
         retain: () => buffer.retain(id),
+        retire: () => buffer.settle(id, "", false, true) === true,
         settle: (remaining: string | undefined) =>
           buffer.settle(id, remaining ?? "", remaining !== undefined),
       };
@@ -201,17 +218,21 @@ class OfflineDelivery implements OfflinePolicy {
         if (this.#stop.signal.aborted) return true;
         if (isUnloading()) return 5_000;
         const now = Date.now();
+        const stores = [this.#store, ...this.#recovery];
         let unavailable = false;
-        const entries = (
-          await Promise.all(
-            [this.#store, ...this.#recovery].map(async (store) => {
+        const [deadlines, stored] = await Promise.all([
+          Promise.all(stores.map((store) => store.readCooldown(now))),
+          Promise.all(
+            stores.map(async (store) => {
               const batches = await store.read(() => {
                 unavailable = true;
               });
               return batches.map((batch) => ({ store, batch }));
             }),
-          )
-        )
+          ),
+        ]);
+        const cooldown = (this.#cooldown = Math.max(this.#cooldown, ...deadlines));
+        const entries = stored
           .flat()
           .filter(({ batch }) => !skipped.has(batch.id))
           .map((entry) => {
@@ -223,7 +244,7 @@ class OfflineDelivery implements OfflinePolicy {
             ({ batch, pending }) =>
               pending !== undefined ||
               now - batch.createdAt >= this.#lifetime ||
-              (batch.retryAt ?? 0) <= now,
+              Math.max(cooldown, batch.retryAt ?? 0) <= now,
           )
           .sort(
             (a, b) =>
@@ -241,7 +262,11 @@ class OfflineDelivery implements OfflinePolicy {
         if (!entry) {
           const next = entries.reduce(
             (deadline, { batch }) =>
-              Math.min(deadline, batch.retryAt ?? now, batch.createdAt + this.#lifetime),
+              Math.min(
+                deadline,
+                Math.max(cooldown, batch.retryAt ?? now),
+                batch.createdAt + this.#lifetime,
+              ),
             Math.min(repairAt, unavailable ? now + 60_000 : Infinity),
           );
           return next === Infinity ? true : Math.max(1, next - now);
@@ -257,7 +282,8 @@ class OfflineDelivery implements OfflinePolicy {
           pending = undefined;
         }
         const expired = now - batch.createdAt >= this.#lifetime;
-        if (pending === undefined && !expired && (batch.retryAt ?? 0) > now) return "next";
+        if (pending === undefined && !expired && Math.max(cooldown, batch.retryAt ?? 0) > now)
+          return "next";
         const envelopes =
           pending === undefined && !expired
             ? decode(batch.body, this.destination.instrumentationKey)
@@ -268,6 +294,7 @@ class OfflineDelivery implements OfflinePolicy {
               retryAt = deadline;
             })
           : undefined;
+        if (retryAt !== undefined) await this.#shareCooldown(retryAt, cooldown);
         const update =
           outstanding === undefined
             ? expired
@@ -284,15 +311,7 @@ class OfflineDelivery implements OfflinePolicy {
           : await store.remove(batch.id);
         if (settled) forgetSettlement(key);
         else {
-          const nextRepair = Date.now() + (update ? 60_000 : 5_000);
-          forgetSettlement(key);
-          const settlement = { update, repairAt: nextRepair };
-          pendingSettlements.set(key, settlement);
-          expireSettlement(key, settlement, batch.createdAt + this.#lifetime - Date.now());
-          if (pendingSettlements.size > MAX_PENDING_SETTLEMENTS) {
-            const oldest = pendingSettlements.keys().next();
-            if (!oldest.done) forgetSettlement(oldest.value);
-          }
+          const nextRepair = rememberSettlement(key, update, batch.createdAt + this.#lifetime);
           skipped.add(batch.id);
           repairAt = Math.min(repairAt, nextRepair);
           if (update && pending === undefined)
@@ -307,6 +326,18 @@ class OfflineDelivery implements OfflinePolicy {
 
   #settlementKey(id: string): string {
     return JSON.stringify([this.#lockName, id]);
+  }
+
+  async #shareCooldown(deadline: number, current?: number): Promise<void> {
+    const now = Date.now();
+    if (deadline <= now) return;
+    const stores = [this.#store, ...this.#recovery];
+    current ??= Math.max(...(await Promise.all(stores.map((store) => store.readCooldown(now)))));
+    this.#cooldown = Math.max(this.#cooldown, current, deadline);
+    if (deadline >= current) {
+      const written = await Promise.all(stores.map((store) => store.writeCooldown(this.#cooldown)));
+      if (!written.includes(true)) diag.warn("Azure Monitor could not share the replay cooldown.");
+    }
   }
 
   async #locked<T>(operation: () => Promise<T>, settle = false): Promise<T | undefined> {

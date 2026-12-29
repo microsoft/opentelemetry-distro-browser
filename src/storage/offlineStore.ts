@@ -5,6 +5,7 @@ import { diag } from "@opentelemetry/api";
 
 const DATABASE_PREFIX = "opentelemetry-offline|";
 const STORE = "batches";
+const COOLDOWN_KEY = -1;
 const STORAGE_TIMEOUT_MS = 5_000;
 
 /** Internal equivalents of the Application Insights offline storage provider values. */
@@ -63,6 +64,8 @@ interface BatchStore {
   remove(id: string): boolean | Promise<boolean>;
   clear(): boolean | Promise<boolean>;
   clean(): boolean | Promise<boolean>;
+  readCooldown(now: number): number | Promise<number>;
+  writeCooldown(deadline: number): boolean | Promise<boolean>;
 }
 
 /**
@@ -167,6 +170,17 @@ export class OfflineStore {
 
   public clear(): Promise<boolean> {
     return this.#maintain((store) => store.clear());
+  }
+
+  /** Queue metadata, not subject to batch eviction. Callers hold the queue's Web Lock. */
+  public async readCooldown(now: number): Promise<number> {
+    const deadlines = await this.#acrossStores((store) => store.readCooldown(now));
+    return Math.max(0, ...deadlines.map((deadline) => deadline ?? 0));
+  }
+
+  public async writeCooldown(deadline: number): Promise<boolean> {
+    const results = await this.#acrossStores((store) => store.writeCooldown(deadline));
+    return results.includes(true);
   }
 
   /** Explicit expiry cleanup. Web Storage removes at most EventsToDropPerTime batches. */
@@ -414,6 +428,21 @@ class WebStorageBatchStore implements BatchStore {
 
   public clear(): boolean {
     this.storage.removeItem(this.name);
+    this.storage.removeItem(`${this.name}|cooldown`);
+    return true;
+  }
+
+  public readCooldown(now: number): number {
+    const key = `${this.name}|cooldown`;
+    const value = this.storage.getItem(key);
+    const deadline = Number(value);
+    if (Number.isFinite(deadline) && deadline > now) return deadline;
+    if (value !== null) this.storage.removeItem(key);
+    return 0;
+  }
+
+  public writeCooldown(deadline: number): boolean {
+    this.storage.setItem(`${this.name}|cooldown`, String(deadline));
     return true;
   }
 
@@ -434,7 +463,10 @@ class WebStorageBatchStore implements BatchStore {
   }
 
   #write(batches: readonly StoredBatch[], limit = Infinity): boolean {
-    if (!batches.length) return this.clear();
+    if (!batches.length) {
+      this.storage.removeItem(this.name);
+      return true;
+    }
     const value = JSON.stringify({
       lastAccessTime: Date.now(),
       evts: Object.fromEntries(batches.map((batch) => [batch.id, batch])),
@@ -523,6 +555,20 @@ class IndexedDbBatchStore implements BatchStore {
     });
   }
 
+  public readCooldown(now: number): Promise<number> {
+    return this.#run(0, "readonly", (store, result) => {
+      const request = store.get(COOLDOWN_KEY);
+      request.onsuccess = () => result(cooldownDeadline(request.result, now));
+    });
+  }
+
+  public writeCooldown(deadline: number): Promise<boolean> {
+    return this.#run(false, "readwrite", (store, result) => {
+      store.put({ sequence: COOLDOWN_KEY, deadline });
+      result(true);
+    });
+  }
+
   public clean(): Promise<boolean> {
     return this.#run(false, "readwrite", (store, result) => {
       const now = Date.now();
@@ -534,7 +580,11 @@ class IndexedDbBatchStore implements BatchStore {
           return;
         }
         const batch: unknown = cursor.value;
-        if (!isIndexedDbBatch(batch) || now - batch.createdAt >= this.policy.inStorageMaxTime)
+        if (
+          cursor.primaryKey === COOLDOWN_KEY
+            ? !cooldownDeadline(batch, now)
+            : !isIndexedDbBatch(batch) || now - batch.createdAt >= this.policy.inStorageMaxTime
+        )
           cursor.delete();
         cursor.continue();
       };
@@ -613,6 +663,12 @@ class IndexedDbBatchStore implements BatchStore {
       }
     });
   }
+}
+
+function cooldownDeadline(value: unknown, now: number): number {
+  if (!value || typeof value !== "object" || !("deadline" in value)) return 0;
+  const { deadline } = value;
+  return typeof deadline === "number" && Number.isFinite(deadline) && deadline > now ? deadline : 0;
 }
 
 function evictionCandidates<T extends StoredBatch>(

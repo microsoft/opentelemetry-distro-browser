@@ -197,6 +197,104 @@ describe("Azure Monitor offline delivery", () => {
     expect(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))).toEqual([item]);
   });
 
+  it.each([
+    [StorageProviders.LocalStorage, false],
+    [StorageProviders.IndexedDb, false],
+    [StorageProviders.LocalStorage, true],
+  ] as const)(
+    "shares a replay cooldown across clients using provider %i (live response: %s)",
+    async (provider, live) => {
+      vi.stubGlobal(
+        "localStorage",
+        provider === StorageProviders.LocalStorage ? new MemoryStorage() : undefined,
+      );
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      let request = 0;
+      const fetch = stubFetch(() =>
+        ++request === 1
+          ? new Response("", { status: 503, headers: { "Retry-After": "60" } })
+          : new Response(""),
+      );
+      const prefix = crypto.randomUUID();
+      const first = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, [provider]);
+      if (!live) await exportAsync(first, [envelope("throttled")]);
+      clock.mockReturnValue(now + 1);
+      await exportAsync(first, [envelope("queued")]);
+      online.mockReturnValue(true);
+      // A separate sender learns the header from a live request before replay starts.
+      if (live) {
+        online.mockReturnValue(false);
+        const sender = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, [provider]);
+        online.mockReturnValue(true);
+        await exportAsync(sender, [envelope("throttled")]);
+        await sender.shutdown();
+      } else await first.forceFlush();
+      await first.shutdown();
+
+      const second = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, [provider]);
+      await second.forceFlush();
+      expect(sentNames(fetch)).toEqual([["throttled"]]);
+      clock.mockReturnValue(now + 60_002);
+      await second.forceFlush();
+      expect(sentNames(fetch)[0]).toEqual(["throttled"]);
+      expect(sentNames(fetch).slice(1)).toEqual(
+        expect.arrayContaining([["throttled"], ["queued"]]),
+      );
+      expect(fetch).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each([false, true])(
+    "preserves a session batch after cleanup fails (durable removal also fails: %s)",
+    async (rollbackFails) => {
+      const storage = new MemoryStorage();
+      vi.stubGlobal("localStorage", storage);
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      const fetch = stubFetch();
+      const prefix = crypto.randomUUID();
+      const original = offlineClient(prefix);
+      const removeDurable = storage.removeItem.bind(storage);
+      const rollback = vi.spyOn(storage, "removeItem").mockImplementation((key) => {
+        if (rollbackFails && !key.endsWith("|probe"))
+          throw new DOMException("Rollback failed", "SecurityError");
+        removeDurable(key);
+      });
+      const remove = vi.spyOn(testSessionStorage, "removeItem").mockImplementation(() => {
+        throw new DOMException("Cleanup failed", "SecurityError");
+      });
+      const setItem = testSessionStorage.setItem.bind(testSessionStorage);
+      const write = vi.spyOn(testSessionStorage, "setItem").mockImplementation((key, value) => {
+        if (value === "[0]") throw new DOMException("Cleanup failed", "SecurityError");
+        setItem(key, value);
+      });
+      await exportAsync(original, [envelope("rolled back")]);
+      expect(storage.length).toBe(rollbackFails ? 1 : 0);
+      expect(bufferKeys()).toHaveLength(1);
+      expect(fetch).not.toHaveBeenCalled();
+
+      remove.mockRestore();
+      write.mockRestore();
+      rollback.mockRestore();
+      clock.mockReturnValue(now + 60_001);
+      // Rewrite the snapshot after recovery before another document has a chance to adopt it.
+      expect(await exportAsync(original, [envelope("next batch")])).toMatchObject({
+        code: ExportResultCode.SUCCESS,
+      });
+      hidePage();
+      loadPage();
+      online.mockReturnValue(true);
+      const replacement = offlineClient(prefix);
+      restorePage();
+      await replacement.forceFlush();
+      expect(sentNames(fetch)).toEqual(expect.arrayContaining([["rolled back"], ["next batch"]]));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("drains a healthy fallback while retrying failed cleanup without resending", async () => {
     const storage = new MemoryStorage();
     vi.stubGlobal("localStorage", storage);
