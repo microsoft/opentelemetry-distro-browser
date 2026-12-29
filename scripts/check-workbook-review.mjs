@@ -13,6 +13,7 @@ const contentFields = new Map([
   [11, "version style links"],
   [12, "version groupType loadType items exportParameters"],
 ]);
+const visualizations = new Set(["tiles", "card", "timechart", "barchart", "table"]);
 const presentationFields = {
   tileSettings:
     "titleContent subtitleContent rightContent secondaryContent showBorder size columnMatch formatter leftContent sortCriteriaField sortOrderField tooltipFormat tooltip formatOptions thresholdsOptions thresholdsGrid operator thresholdValue representation text numberFormat unit options style useGrouping maximumFractionDigits",
@@ -129,6 +130,7 @@ function checkItem(item, path) {
       path,
       "Only Application Insights Logs queries are allowed",
     );
+    requireCondition(visualizations.has(content.visualization), path, "Unexpected visualization");
     // Tripwire only. Review complete KQL and substitutions even when this passes.
     requireCondition(
       typeof content.query === "string" &&

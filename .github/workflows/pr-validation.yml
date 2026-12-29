@@ -58,7 +58,7 @@ jobs:
 
       - name: Flag unexpected Browser Web Vitals workbook changes
         if: github.event_name == 'pull_request'
-        run: node scripts/check-workbook-review.mjs
+        run: node --test test/build/workbook-review.test.mjs
 
       - name: Install dependencies
         run: npm ci
