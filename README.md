@@ -300,10 +300,12 @@ account that can create workbooks in the destination resource group.
 
 ```text
 Create a Browser Web Vitals workbook for my Application Insights resource.
-Read and follow the official workbook creation instructions at:
+Find the official workbook creation instructions at:
 https://github.com/microsoft/opentelemetry-distro-browser/blob/main/.github/skills/onboard-opentelemetry-browser/SKILL.md#create-a-browser-web-vitals-workbook
-Use the official workbook template. Ask me to confirm the destination and workbook name before
-creating anything, then return the Azure portal link to the new workbook.
+Resolve the official repository revision once and read the instructions and workbook template
+from that same commit, not from mutable branch URLs. Review the template before deploying it.
+Ask me to confirm the exact destination and workbook name. The only Azure write permitted is
+creating that one new workbook after I confirm. Then return its Azure portal link.
 ```
 
 ### OTLP and custom exporters

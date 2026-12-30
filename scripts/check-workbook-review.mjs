@@ -71,6 +71,19 @@ function checkStrings(value, path) {
 
 function checkItem(item, path) {
   fields(item, "type name content conditionalVisibility customWidth", path);
+  if (Object.hasOwn(item, "conditionalVisibility")) {
+    const rule = item.conditionalVisibility;
+    const rulePath = `${path}.conditionalVisibility`;
+    fields(rule, "parameterName comparison value", rulePath);
+    requireCondition(
+      typeof rule.parameterName === "string" &&
+        rule.parameterName.trim().length > 0 &&
+        ["isEqualTo", "isNotEqualTo"].includes(rule.comparison) &&
+        typeof rule.value === "string",
+      rulePath,
+      "Invalid conditional visibility rule",
+    );
+  }
   const allowed = contentFields.get(item.type);
   requireCondition(allowed, path, "Unsupported workbook item type");
   const { content } = item;

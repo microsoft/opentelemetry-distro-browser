@@ -62,3 +62,14 @@ test("rejects blank Logs queries", (t) => {
     assert.match(result.stderr, /Expected nonblank Logs query/);
   }
 });
+
+test("rejects missing and unsupported visibility comparisons", (t) => {
+  for (const comparison of [undefined, "isEqualsTo"]) {
+    const result = checkFixture(t, (items) => {
+      const group = items.find((item) => item.name === "scope-help");
+      group.conditionalVisibility.comparison = comparison;
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Invalid conditional visibility rule/);
+  }
+});
