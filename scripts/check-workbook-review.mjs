@@ -159,7 +159,10 @@ function checkItem(item, path) {
     );
     for (const [key, allowed] of Object.entries(presentationFields)) {
       if (Object.hasOwn(content, key)) {
-        checkPresentation(content[key], allowed, `${path}.${key}`);
+        const settings = content[key];
+        const settingsPath = `${path}.${key}`;
+        fields(settings, allowed, settingsPath);
+        checkPresentation(settings, allowed, settingsPath);
       }
     }
   } else {

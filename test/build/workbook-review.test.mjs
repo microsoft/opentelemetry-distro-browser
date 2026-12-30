@@ -73,3 +73,18 @@ test("rejects missing and unsupported visibility comparisons", (t) => {
     assert.match(result.stderr, /Invalid conditional visibility rule/);
   }
 });
+
+test("rejects renderer settings that are not objects", (t) => {
+  for (const [key, settings] of [
+    ["tileSettings", false],
+    ["chartSettings", []],
+    ["textSettings", null],
+  ]) {
+    const result = checkFixture(t, (items) => {
+      const query = items.find((item) => item.name === "vital-targets");
+      query.content[key] = settings;
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /(?:tile|chart|text)Settings: Expected an object/);
+  }
+});

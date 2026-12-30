@@ -297,12 +297,12 @@ network, ingestion, and configuration failures separately.
 Use this workflow only when asked to create a saved workbook. For discovery or troubleshooting,
 use the Logs workflow above without making Azure changes.
 
-1. Use the [official template](../../../docs/browser-web-vitals.workbook.json) from a trusted
-   distro checkout or [the upstream repository](https://raw.githubusercontent.com/microsoft/opentelemetry-distro-browser/main/docs/browser-web-vitals.workbook.json).
-   Prefer a release or commit-specific URL when available. Stop if the template is unavailable or
-   is not a `Notebook/1.0` workbook with items. Before uploading an attached or modified template,
-   review its queries, resource scopes, links, and actions, including nested items. For routine
-   customization, create the workbook from the official template first, then edit your copy in Azure.
+1. Read these instructions and the [official template](../../../docs/browser-web-vitals.workbook.json)
+   from the same commit in the official distro repository, not from separate branch URLs. Stop if
+   the template is unavailable or is not a `Notebook/1.0` workbook with items. Before uploading,
+   review the exact notebook's queries, resource scopes, links, actions, and renderer settings,
+   including nested items. For routine customization, create the official workbook first, then edit
+   your copy in Azure.
 2. With the user's authenticated Azure CLI context, resolve the exact Application Insights resource
    (subscription, resource group, name, location, and ARM ID). Do not ask for a connection string or
    access token. List workbooks in the destination group and ask for a different name if it is in
