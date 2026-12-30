@@ -43,6 +43,97 @@ afterEach(async () => {
 });
 
 describe.each(["index.js", "index.min.js"])("export instrumentation through %s", (file) => {
+  it("updates trace and log request headers and transport selection without restarting providers", async () => {
+    const path = `../../dist/esm/${file}`;
+    const url = new URL(path, import.meta.url);
+    const distro: typeof import("../../src/index.js") = await import(/* @vite-ignore */ url.href);
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null));
+    vi.stubGlobal("fetch", withoutSdkStats(transport));
+    const pipeline = createInMemoryPipeline();
+    handle = await distro.useMicrosoftOpenTelemetry({
+      ...pipeline.options,
+      azureMonitor: {
+        connectionString: `InstrumentationKey=${TEST_INSTRUMENTATION_KEY};IngestionEndpoint=https://ingestion.example.test`,
+      },
+      pageView: { enabled: false },
+      storage: { enabled: false },
+    });
+    const tracer = trace.getTracer("runtime-request-settings");
+    const logger = logs.getLogger("runtime-request-settings");
+    const emit = (name: string) => {
+      tracer.startSpan(name).end();
+      logger.emit({ body: name });
+    };
+    const first = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const second = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const override = { sendPOST: first };
+    emit("queued");
+    await handle.updateCfg({
+      azureMonitor: {
+        customHeaders: [{ header: "X-Route", value: "first" }],
+        corsPolicy: "same-site",
+        httpXHROverride: override,
+        alwaysUseXhrOverride: true,
+      },
+    });
+    override.sendPOST = second;
+    await handle.forceFlush();
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    for (const [payload] of first.mock.calls)
+      expect(payload.headers).toMatchObject({
+        "x-route": "first",
+        "x-set-cross-origin-resource-policy": "same-site",
+      });
+    emit("native");
+    await handle.updateCfg({
+      azureMonitor: {
+        alwaysUseXhrOverride: false,
+        customHeaders: [{ header: "X-Route", value: "native" }],
+      },
+    });
+    await handle.forceFlush();
+    expect(transport).toHaveBeenCalledTimes(2);
+    for (const [, init] of transport.mock.calls)
+      expect(init?.headers).toMatchObject({
+        "x-route": "native",
+        "x-set-cross-origin-resource-policy": "same-site",
+      });
+    emit("replacement");
+    await handle.updateCfg({
+      azureMonitor: {
+        httpXHROverride: override,
+        alwaysUseXhrOverride: true,
+        corsPolicy: undefined,
+      },
+    });
+    await handle.forceFlush();
+    expect(second).toHaveBeenCalledTimes(2);
+    for (const [payload] of second.mock.calls)
+      expect(payload.headers).toEqual({ "content-type": "application/json", "x-route": "native" });
+    transport.mockClear();
+    await handle.updateCfg({ azureMonitor: undefined });
+    emit("reset");
+    await handle.forceFlush();
+    expect(transport).toHaveBeenCalledTimes(2);
+    for (const [, init] of transport.mock.calls)
+      expect(init?.headers).toEqual({ "content-type": "application/json" });
+    await pipeline.forceFlush();
+    expect(pipeline.spanExporter.getFinishedSpans().map(({ name }) => name)).toEqual([
+      "queued",
+      "native",
+      "replacement",
+      "reset",
+    ]);
+    expect(pipeline.logExporter.getFinishedLogRecords().map(({ body }) => body)).toEqual([
+      "queued",
+      "native",
+      "replacement",
+      "reset",
+    ]);
+  });
+
   it.each([false, true])(
     "sends one application span without feedback over real HTTP with page views enabled: %s",
     async (pageViewsEnabled) => {

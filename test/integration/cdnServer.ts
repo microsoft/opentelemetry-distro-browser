@@ -358,6 +358,13 @@ async function writeSnippetPage(
       instrumentationOptions: { errors: { enabled: true } },
       resourceAttributes: { "service.name": "cdn-snippet-service", "service.version": "1.2.3" },
     }),
+    ...(scenario === "request-settings" && {
+      azureMonitor: {
+        corsPolicy: "same-site",
+        customHeaders: [{ header: "X-Test-Context", value: runId }],
+        alwaysUseXhrOverride: false,
+      },
+    }),
   });
   // Run in the same parser script as the loader so even a cached bundle cannot win the race.
   const snippet = `window.onerror = () => { window.applicationErrors++; return true; };

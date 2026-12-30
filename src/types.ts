@@ -605,7 +605,7 @@ export interface MicrosoftOpenTelemetryBrowser {
   /** Instance-local controls for already registered instrumentations. Startup remains automatic. */
   readonly instrumentations: MicrosoftOpenTelemetryBrowserInstrumentations;
   /**
-   * Updates sampling, session lifetimes and unload-beacon policy without replacing providers.
+   * Updates sampling, session lifetimes, and Azure Monitor request settings without replacing providers.
    * The percentage must be finite and between 0 and 100. Explicit undefined restores the
    * parent-based trace sampler and disables percentage sampling for Azure Monitor logs.
    * Updates affect subsequent sampling decisions, not telemetry already sampled or queued.
@@ -613,15 +613,18 @@ export interface MicrosoftOpenTelemetryBrowser {
    * sessionExpirationMs aliases use milliseconds; zero restores the corresponding native default.
    * Lifetimes retain current session timestamps and take effect on the next managed activity.
    * Enabling sessions, persistence and browser storage remain startup-only settings.
-   * azureMonitor.disableBeacon and its onunloadDisableBeacon alias control only this handle's
-   * default Azure Monitor sendBeacon fallback. Undefined resets to false. The current policy is
-   * read at each fallback attempt, including for previously queued telemetry, without cancelling
-   * dispatched requests. Keepalive remains first; updates never create or change a destination.
+   * Azure Monitor runtime request settings are: disableBeacon (or onunloadDisableBeacon alias),
+   * corsPolicy, customHeaders, httpXHROverride, and alwaysUseXhrOverride. Undefined resets each
+   * field to its default; azureMonitor: undefined resets all five fields together. The committed
+   * settings are read for each new attempt, including retries and buffered telemetry replay, while
+   * already dispatched requests remain unchanged. Native unload sends still prefer keepalive
+   * Fetch; a valid forced override bypasses it. Updates never create or change a destination.
    *
    * mergeExisting defaults to true, preserving omitted fields. False replaces the supported
-   * runtime configuration, resetting omitted fields to their defaults; startup options are unchanged.
-   * Calls are serialized and return a Promise with the committed revision and changed paths.
-   * No-op updates retain the revision. Invalid or unsupported fields reject without changes.
+   * runtime configuration, resetting omitted fields to their defaults (including Azure Monitor
+   * request settings); startup options are unchanged. Calls are serialized and return a Promise
+   * with the committed revision and changed paths. No-op updates retain the revision. Invalid or
+   * unsupported fields reject without changes.
    * New and queued updates reject once shutdown begins.
    * disableFetchTracking and disableAjaxTracking gate registered fetch/XHR collection only.
    * Both default to false; undefined restores false. They never register missing modules or

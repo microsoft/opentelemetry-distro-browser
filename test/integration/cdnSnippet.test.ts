@@ -8,6 +8,7 @@ const openSnippetPage = async (
   scenario:
     | "valid"
     | "configured"
+    | "request-settings"
     | "tampered"
     | "missing"
     | "reported"
@@ -25,7 +26,8 @@ const openSnippetPage = async (
   pageUrl.searchParams.set("scenario", scenario);
   const result = await commands.loadSnippetPage(pageUrl.href);
   const captureUrl = `${new URL(ingestionEndpoint).origin}/captured?runId=${encodeURIComponent(runId)}`;
-  return { ...result, runId, captureUrl };
+  const captureHeadersUrl = `${new URL(ingestionEndpoint).origin}/captured-headers?runId=${encodeURIComponent(runId)}`;
+  return { ...result, runId, captureUrl, captureHeadersUrl };
 };
 
 interface CapturedEnvelope {
@@ -147,6 +149,26 @@ it("applies snippet configuration: opt-in instrumentations and resource attribut
   for (const envelope of envelopes) {
     expect(envelope.tags?.["ai.cloud.role"], envelope.name).toBe("cdn-snippet-service");
   }
+});
+
+it("applies snippet azureMonitor request settings on emitted ingestion requests", async () => {
+  const { state, diagnostics, runId, captureUrl, captureHeadersUrl } =
+    await openSnippetPage("request-settings");
+
+  expect(state, diagnostics.join("\n")).toBe("ready");
+  await waitForEnvelopes(
+    captureUrl,
+    (captured) =>
+      captured.some(({ name }) => name === "Microsoft.ApplicationInsights.PageView") &&
+      captured.filter(({ name }) => name === "Microsoft.ApplicationInsights.RemoteDependency")
+        .length >= 3,
+  );
+  const headers = (await fetch(captureHeadersUrl).then((response) => response.json())) as {
+    context: string;
+    corsPolicy: string;
+  }[];
+  expect(headers.length).toBeGreaterThan(0);
+  expect(headers).toEqual(Array(headers.length).fill({ context: runId, corsPolicy: "same-site" }));
 });
 
 it.each([

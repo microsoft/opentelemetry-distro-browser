@@ -17,6 +17,7 @@ import {
 } from "./constants.js";
 import { Sender, type SenderResultType } from "./sender.js";
 import type { IXHROverride } from "./httpXHROverride.js";
+import type { IngestionRequestSettings } from "./requestSettings.js";
 import { createInternalSdkStats, reportFailure, type InternalSdkStats } from "./sdkStats.js";
 import { getInternalSdkStatsConfiguration } from "./sdkStatsConfiguration.js";
 import { SessionBuffer, sessionBufferStorage } from "./sessionBuffer.js";
@@ -34,8 +35,8 @@ import {
 const CONTENT_TYPE = "application/json";
 const noop = (): void => {};
 
-/** Internal per-destination policy; standalone exporter options remain startup-only. */
-export const unloadBeaconPolicies = new WeakMap<object, () => boolean>();
+/** Internal per-instance policy; standalone exporter options remain startup-only. */
+export const ingestionRequestPolicies = new WeakMap<object, () => IngestionRequestSettings>();
 
 /**
  * Azure Monitor destination configuration.
@@ -56,29 +57,41 @@ export interface AzureMonitorOptions<TConnectionString extends string | Promise<
   /** Maximum spans and logs buffered together while waiting. Defaults to 100; zero drops all. */
   readonly initInMemoMaxSize?: number;
   /**
-   * Startup-only value for the `X-Set-Cross-Origin-Resource-Policy` ingestion request header.
+   * Value for the `X-Set-Cross-Origin-Resource-Policy` ingestion request header.
    * Does not change Fetch mode or credentials. Unsupported values are ignored, as in AIJS.
    * Applies to legacy endpoints too; `customHeaders` takes precedence where allowed.
    * Ignored by `sendBeacon` and separate SDK Stats requests.
+   * Distribution initialization accepts this value and the distribution runtime API can update it.
+   * Standalone exporters read it at startup only.
    */
   readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
   /**
-   * Startup-only ingestion headers, captured by value. Duplicate names use the last value.
+   * Ingestion headers, captured by value. Duplicate names use the last value.
    * Ignored for the three legacy Application Insights ingestion URLs and by `sendBeacon`.
    * `Content-Type` and `Content-Encoding` remain SDK-owned. Browser header and CORS rules apply.
+   * Distribution initialization accepts this value and the distribution runtime API can update it.
+   * Standalone exporters read it at startup only.
    */
   readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
   /**
-   * Startup-only custom POST transport, compatible with AIJS. Invalid overrides are ignored.
+   * Custom POST transport, compatible with AIJS. Invalid startup overrides are ignored.
    * Native transports are preferred unless `alwaysUseXhrOverride` is true.
    * Does not replace the separate SDK Stats transport.
+   * Distribution initialization accepts this value and the distribution runtime API can update it.
+   * Standalone exporters read it at startup only.
    */
   readonly httpXHROverride?: IXHROverride;
-  /** Forces a valid custom transport for normal and unload sends. Defaults to false. */
+  /**
+   * Forces a valid custom transport for normal and unload sends. Defaults to false.
+   * Distribution initialization accepts this value and the distribution runtime API can update it.
+   * Standalone exporters read it at startup only.
+   */
   readonly alwaysUseXhrOverride?: boolean;
   /**
    * Disables `sendBeacon` fallback when a keepalive request cannot be queued during page unload.
    * This can prevent pending telemetry from being delivered when the page closes.
+   * Distribution initialization accepts this value and the distribution runtime API can update it.
+   * Standalone exporters read it at startup only.
    */
   readonly disableBeacon?: boolean;
   /** Opt-in customer SDK Stats for npm consumers. Disabled by default and unavailable in CDN bundles. */
@@ -110,13 +123,17 @@ export class AzureMonitorExportClient {
     const statsConfiguration = getInternalSdkStatsConfiguration(ingestionEndpoint);
     this.#stats = createInternalSdkStats(statsConfiguration, instrumentationKey, ingestionEndpoint);
     try {
+      const readRequestSettings = ingestionRequestPolicies.get(options);
       this.#sender = new Sender({
         endpoint: `${ingestionEndpoint}/v2/track`,
         corsPolicy: options.corsPolicy,
         customHeaders: options.customHeaders,
         httpXHROverride: options.httpXHROverride,
         alwaysUseXhrOverride: options.alwaysUseXhrOverride,
-        disableBeacon: unloadBeaconPolicies.get(options) ?? options.disableBeacon,
+        readRequestSettings,
+        disableBeacon: readRequestSettings
+          ? () => readRequestSettings().disableBeacon
+          : options.disableBeacon,
         stats: this.#stats,
         itemStats: this.itemStats,
       });

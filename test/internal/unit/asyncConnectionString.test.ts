@@ -162,6 +162,118 @@ it.each([false, true])(
   },
 );
 
+it("applies updateCfg request settings while pending and uses them after resolution", async () => {
+  installFakeClock();
+  const pending = deferred();
+  const sendPOST = vi.fn<SendPOSTFunction>(async function (this: IXHROverride, payload, complete) {
+    const response = await globalThis.fetch(payload.urlString, {
+      method: "POST",
+      headers: payload.headers,
+      body:
+        typeof payload.data === "string" ? payload.data : new TextDecoder().decode(payload.data),
+    });
+    complete(response.status, Object.fromEntries(response.headers), await response.text());
+    return true;
+  });
+  const httpXHROverride = { sendPOST };
+  const result = await start({
+    azureMonitor: {
+      connectionString: pending.promise,
+      initInMemoMaxSize: 10,
+    },
+  });
+
+  await result.handle.updateCfg({
+    azureMonitor: {
+      customHeaders: [{ header: "X-Updated", value: "captured" }],
+      corsPolicy: "cross-origin",
+      httpXHROverride,
+      alwaysUseXhrOverride: true,
+    },
+  });
+
+  trace.getTracer("pending-update").startSpan("updated span").end();
+  logs.getLogger("pending-update").emit({ body: "updated log" });
+  await result.handle.forceFlush();
+  expect(result.fetch).not.toHaveBeenCalled();
+  expect(sendPOST).not.toHaveBeenCalled();
+
+  pending.resolve(connectionString);
+  await Promise.resolve();
+  await result.handle.forceFlush();
+
+  const envelopes = await result.envelopes();
+  expect(envelopes).toHaveLength(2);
+  expect(envelopes.map((item) => item.data.baseType).sort()).toEqual([
+    "MessageData",
+    "RemoteDependencyData",
+  ]);
+  expect(sendPOST).toHaveBeenCalled();
+  for (const receiver of sendPOST.mock.contexts) expect(receiver).toBe(httpXHROverride);
+  for (const [, init] of result.fetch.mock.calls) {
+    expect(new Headers(init?.headers).get("x-updated")).toBe("captured");
+    expect(new Headers(init?.headers).get("x-set-cross-origin-resource-policy")).toBe(
+      "cross-origin",
+    );
+  }
+});
+
+it("keeps startup request-setting handling tolerant for malformed optional values", async () => {
+  const result = await start({
+    azureMonitor: {
+      connectionString: Promise.resolve(connectionString),
+      corsPolicy: "unsupported" as unknown as "same-origin",
+      httpXHROverride: { sendPOST: true } as unknown as IXHROverride,
+      alwaysUseXhrOverride: "true" as unknown as boolean,
+    },
+  });
+
+  trace.getTracer("startup-invalid-ignore").startSpan("span").end();
+  logs.getLogger("startup-invalid-ignore").emit({ body: "log" });
+  await result.handle.forceFlush();
+
+  const envelopes = await result.envelopes();
+  expect(envelopes).toHaveLength(2);
+  for (const [, init] of result.fetch.mock.calls) {
+    const headers = new Headers(init?.headers);
+    expect(headers.get("x-set-cross-origin-resource-policy")).toBeNull();
+  }
+});
+
+it.each([false, true])(
+  "keeps invalid-header failure in deferred startup (corrected: %s)",
+  async (corrected) => {
+    installFakeClock();
+    const pending = deferred();
+    const onEmit = vi.fn();
+    const result = await start({
+      azureMonitor: {
+        connectionString: pending.promise,
+        customHeaders: [{ header: "bad name", value: "private-value" }],
+      },
+      logRecordProcessors: [{ onEmit, async forceFlush() {}, async shutdown() {} }],
+    });
+    logs.getLogger("deferred-invalid-header").emit({ body: "before" });
+    expect(onEmit).toHaveBeenCalledOnce();
+    if (corrected) await result.handle.updateCfg({ azureMonitor: { customHeaders: undefined } });
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    pending.resolve(connectionString);
+    await Promise.resolve();
+    await result.handle.forceFlush();
+    logs.getLogger("deferred-invalid-header").emit({ body: "after" });
+    await result.handle.forceFlush();
+    expect(onEmit).toHaveBeenCalledTimes(2);
+    if (corrected) expect(await result.envelopes()).toHaveLength(2);
+    else {
+      expect(result.fetch).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        "Telemetry startup failed or timed out; dropping 1 buffered items",
+      );
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private-value");
+  },
+);
+
 it.each(["timeout", "rejected", "invalid"] as const)(
   "disables Azure Monitor after %s and ignores late resolution",
   async (failure) => {

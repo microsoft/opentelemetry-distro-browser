@@ -580,6 +580,26 @@ it("keeps exception callbacks isolated between instances and does not enable dis
   });
 });
 
+it.each([true, false])(
+  "rejects malformed startup headers only when an exporter is enabled (both disabled: %s)",
+  async (disabled) => {
+    if (disabled) vi.mocked(startTelemetryInstance).mockResolvedValueOnce(fakeInstance());
+    const initialization = useMicrosoftOpenTelemetry({
+      azureMonitor: {
+        connectionString: "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+        customHeaders: [{ header: "invalid header name", value: "value" }],
+      },
+      spanProcessors: [],
+      ...(disabled && { logRecordProcessors: [] }),
+      pageView: { enabled: false },
+      session: { enabled: false },
+      userContext: { enabled: false },
+    });
+    if (disabled) handles.add(await initialization);
+    else await expect(initialization).rejects.toThrow(TypeError);
+  },
+);
+
 it("adds Azure Monitor batch exporters after context enrichment and caller processors", async () => {
   const pipeline = createInMemoryPipeline();
   const upstreamHandle = fakeInstance();

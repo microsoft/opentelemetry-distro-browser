@@ -41,10 +41,22 @@ export interface IXHROverride {
   sendPOST: SendPOSTFunction;
 }
 
+// A null entry marks an already captured wrapper.
+const snapshots = new WeakMap<IXHROverride, WeakMap<SendPOSTFunction, IXHROverride> | null>();
+
 /** Capture the method before asynchronous startup while preserving its receiver. */
 export function snapshotHttpXHROverride(
   override: IXHROverride | undefined,
 ): IXHROverride | undefined {
   const sendPOST = override?.sendPOST;
-  return typeof sendPOST === "function" ? { sendPOST: sendPOST.bind(override) } : undefined;
+  if (!override || typeof sendPOST !== "function") return undefined;
+  let methods = snapshots.get(override);
+  if (methods === null) return override;
+  if (!methods) snapshots.set(override, (methods = new WeakMap()));
+  const previous = methods.get(sendPOST);
+  if (previous) return previous;
+  const snapshot = Object.freeze({ sendPOST: sendPOST.bind(override) });
+  methods.set(sendPOST, snapshot);
+  snapshots.set(snapshot, null);
+  return snapshot;
 }

@@ -8,6 +8,7 @@ import {
   MAX_RETRY_WAIT_MS,
 } from "../../../src/exporter/constants.js";
 import { Sender } from "../../../src/exporter/sender.js";
+import type { IngestionRequestSettings } from "../../../src/exporter/requestSettings.js";
 import type {
   IPayloadData,
   IXHROverride,
@@ -23,6 +24,105 @@ afterEach(() => {
 });
 
 describe("Sender", () => {
+  it.each([false, true])(
+    "keeps in-flight settings and reads updates on later attempts (unloading: %s)",
+    async (unloading) => {
+      let complete!: OnCompleteCallback;
+      const first = vi.fn<SendPOSTFunction>((_payload, callback) => {
+        complete = callback;
+      });
+      const second = vi.fn<SendPOSTFunction>((_payload, callback) => callback(200, {}));
+      let settings: IngestionRequestSettings = {
+        disableBeacon: false,
+        httpXHROverride: { sendPOST: first },
+        alwaysUseXhrOverride: true,
+        customHeaders: { "x-route": "first" },
+        corsPolicy: "same-site",
+      };
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
+      const sender = new Sender({
+        endpoint: "https://example.test/v2/track",
+        fetch,
+        readRequestSettings: () => settings,
+      });
+      const request = {
+        body: new TextEncoder().encode("telemetry"),
+        contentType: "application/json",
+        unloading,
+      };
+      try {
+        const pending = sender.send(request);
+        await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+        settings = {
+          disableBeacon: false,
+          httpXHROverride: { sendPOST: second },
+          alwaysUseXhrOverride: true,
+          customHeaders: { "x-route": "second" },
+        };
+        await sender.send(request);
+        expect(second).toHaveBeenCalledOnce();
+        expect(second.mock.calls[0][0].headers).toEqual({
+          "content-type": "application/json",
+          "x-route": "second",
+        });
+        expect(first.mock.calls[0][0].headers).toEqual({
+          "content-type": "application/json",
+          "x-route": "first",
+          "x-set-cross-origin-resource-policy": "same-site",
+        });
+        complete(200, {});
+        await pending;
+        settings = { disableBeacon: false };
+        await sender.send(request);
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(fetch.mock.calls[0][1]?.headers).toEqual({ "content-type": "application/json" });
+      } finally {
+        sender.dispose();
+      }
+    },
+  );
+
+  it("uses committed settings when a retry starts without resetting retry policy", async () => {
+    let settings: IngestionRequestSettings = {
+      disableBeacon: false,
+      customHeaders: { "x-route": "first" },
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const delay = vi.fn(async () => {
+      settings = {
+        disableBeacon: false,
+        httpXHROverride: { sendPOST },
+        alwaysUseXhrOverride: true,
+        corsPolicy: "cross-origin",
+        customHeaders: { "x-route": "retry" },
+      };
+    });
+    const sender = new Sender({
+      endpoint: "https://example.test/v2/track",
+      fetch,
+      delay,
+      readRequestSettings: () => settings,
+    });
+    try {
+      await expect(
+        sender.send({ body: new Uint8Array(), contentType: "application/json" }),
+      ).resolves.toMatchObject({ transport: "override", statusCode: 200 });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(delay).toHaveBeenCalledOnce();
+      expect(sendPOST).toHaveBeenCalledOnce();
+      expect(sendPOST.mock.calls[0][0].headers).toEqual({
+        "content-type": "application/json",
+        "x-route": "retry",
+        "x-set-cross-origin-resource-policy": "cross-origin",
+      });
+    } finally {
+      sender.dispose();
+    }
+  });
+
   it.each([false, true])(
     "prefers native transports by default (unloading: %s)",
     async (unloading) => {

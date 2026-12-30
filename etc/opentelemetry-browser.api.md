@@ -152,6 +152,13 @@ export interface MicrosoftOpenTelemetryBrowserConfigurationSyncOptions {
 export interface MicrosoftOpenTelemetryBrowserConfigurationUpdate {
     azureMonitor?: {
         disableBeacon?: boolean | undefined;
+        corsPolicy?: "same-origin" | "same-site" | "cross-origin" | undefined;
+        customHeaders?: readonly {
+            readonly header: string;
+            readonly value: string;
+        }[] | undefined;
+        httpXHROverride?: IXHROverride | undefined;
+        alwaysUseXhrOverride?: boolean | undefined;
     } | undefined;
     disableAjaxTracking?: boolean | undefined;
     disableFetchTracking?: boolean | undefined;
