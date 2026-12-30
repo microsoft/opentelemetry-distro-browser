@@ -5,6 +5,7 @@ import { diag } from "@opentelemetry/api";
 
 const DATABASE_PREFIX = "opentelemetry-offline|";
 const STORE = "batches";
+const COOLDOWN_KEY = -1;
 const STORAGE_TIMEOUT_MS = 5_000;
 
 /** Internal equivalents of the Application Insights offline storage provider values. */
@@ -37,6 +38,8 @@ export interface OfflineBatch {
   readonly body: string;
   /** Number of critical events in this batch, not an event's persistence-level enum. */
   readonly criticalCnt: number;
+  /** Earliest retry time when ingestion supplied Retry-After. */
+  readonly retryAt?: number;
 }
 
 interface StoredBatch extends OfflineBatch {
@@ -55,11 +58,14 @@ interface StoragePolicy {
 }
 
 interface BatchStore {
-  add(batch: StoredBatch): boolean | Promise<boolean>;
+  add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): boolean | Promise<boolean>;
+  replace(id: string, body: string, retryAt?: number): boolean | Promise<boolean>;
   read(): StoredBatch[] | Promise<StoredBatch[]>;
   remove(id: string): boolean | Promise<boolean>;
   clear(): boolean | Promise<boolean>;
   clean(): boolean | Promise<boolean>;
+  readCooldown(now: number): number | Promise<number>;
+  writeCooldown(deadline: number): boolean | Promise<boolean>;
 }
 
 /**
@@ -83,7 +89,11 @@ export class OfflineStore {
   #ready: Promise<BatchStore | undefined> | undefined;
   #warned = false;
 
-  public constructor(namespace: string, options: OfflineStoreOptions = {}) {
+  public constructor(
+    namespace: string,
+    options: OfflineStoreOptions = {},
+    private readonly signal?: AbortSignal,
+  ) {
     this.#name = `${DATABASE_PREFIX}${JSON.stringify([options.storageKeyPrefix ?? "", namespace])}`;
     this.#enabled = options.enabled === true;
     this.#providers = [
@@ -104,11 +114,20 @@ export class OfflineStore {
   }
 
   /** Stores an export-ready body. Undefined means disabled or storage failed. */
-  public async add(body: string, criticalCnt = 0): Promise<string | undefined> {
-    const batch = this.#batch(body, criticalCnt);
+  public async add(
+    body: string,
+    criticalCnt = 0,
+    retryAt?: number,
+    protectedIds?: ReadonlySet<string>,
+  ): Promise<string | undefined> {
+    const batch = this.#batch(body, criticalCnt, retryAt);
     if (!batch) return undefined;
     const store = await this.#getPrimary();
-    return store && (await this.#attempt(() => store.add(batch))) ? batch.id : undefined;
+    return store &&
+      !this.signal?.aborted &&
+      (await this.#attempt(() => store.add(batch, protectedIds)))
+      ? batch.id
+      : undefined;
   }
 
   /** Writes synchronously; IndexedDB-only configurations still use LocalStorage for unload. */
@@ -126,17 +145,19 @@ export class OfflineStore {
   }
 
   /** Non-destructive read, with unload batches first. Expiration requires clean/autoClean. */
-  public read(): Promise<OfflineBatch[]> {
-    return this.#acrossStores((store) => store.read()).then((results) =>
-      results.flatMap((batches) =>
-        (batches ?? []).map(({ id, createdAt, body, criticalCnt }) => ({
+  public read(onUnavailable?: () => void): Promise<OfflineBatch[]> {
+    return this.#acrossStores((store) => store.read()).then((results) => {
+      if (!results.length || results.includes(undefined)) onUnavailable?.();
+      return results.flatMap((batches) =>
+        (batches ?? []).map(({ id, createdAt, body, criticalCnt, retryAt }) => ({
           id,
           createdAt,
           body,
           criticalCnt,
+          ...(retryAt === undefined ? {} : { retryAt }),
         })),
-      ),
-    );
+      );
+    });
   }
 
   /** The caller decides when a batch can be removed; this does not acknowledge network delivery. */
@@ -147,8 +168,27 @@ export class OfflineStore {
     );
   }
 
+  /** Narrows a replayed batch without resetting its expiration or insertion order. */
+  public replace(id: string, body: string, retryAt?: number): Promise<boolean> {
+    return this.#acrossStores((store) => store.replace(id, body, retryAt)).then((results) =>
+      results.includes(true),
+    );
+  }
+
   public clear(): Promise<boolean> {
     return this.#maintain((store) => store.clear());
+  }
+
+  /** Queue metadata, not subject to batch eviction. Callers hold the queue's Web Lock. */
+  public async readCooldown(now: number): Promise<number | undefined> {
+    const deadlines = await this.#acrossStores((store) => store.readCooldown(now));
+    const readable = deadlines.filter((deadline) => deadline !== undefined);
+    return readable.length ? Math.max(...readable) : undefined;
+  }
+
+  public async writeCooldown(deadline: number): Promise<boolean> {
+    const results = await this.#acrossStores((store) => store.writeCooldown(deadline));
+    return results.includes(true);
   }
 
   /** Explicit expiry cleanup. Web Storage removes at most EventsToDropPerTime batches. */
@@ -175,6 +215,7 @@ export class OfflineStore {
     primary: BatchStore | undefined,
     operation: (store: BatchStore) => T | Promise<T>,
   ): Promise<(T | undefined)[]> {
+    if (this.signal?.aborted) return Promise.resolve([undefined]);
     // A SessionStorage fallback must not hide a prior synchronous LocalStorage write.
     const needsUnload =
       !(primary instanceof WebStorageBatchStore && primary.area === "localStorage") &&
@@ -191,18 +232,27 @@ export class OfflineStore {
       }
     }
     if (primary) results.push(this.#attempt(() => operation(primary)));
+    else results.push(Promise.resolve(undefined));
     return Promise.all(results);
   }
 
-  #batch(body: string, criticalCnt: number): StoredBatch | undefined {
-    if (!this.#enabled || !this.#providers.length || !body) return undefined;
+  #batch(body: string, criticalCnt: number, retryAt?: number): StoredBatch | undefined {
+    if (!this.#enabled || !this.#providers.length || !body || this.signal?.aborted)
+      return undefined;
     if (!Number.isSafeInteger(criticalCnt) || criticalCnt < 0) {
       throw new RangeError("criticalCnt must be a nonnegative safe integer.");
     }
     const createdAt = Date.now();
     try {
       const random = globalThis.crypto.getRandomValues(new Uint32Array(4));
-      return { version: 1, id: `${createdAt}.${random.join("-")}`, createdAt, body, criticalCnt };
+      return {
+        version: 1,
+        id: `${createdAt}.${random.join("-")}`,
+        createdAt,
+        body,
+        criticalCnt,
+        ...(retryAt === undefined ? {} : { retryAt }),
+      };
     } catch {
       this.#warn();
       return undefined;
@@ -220,6 +270,7 @@ export class OfflineStore {
   }
 
   async #attempt<T>(operation: () => T | Promise<T>): Promise<T | undefined> {
+    if (this.signal?.aborted) return undefined;
     try {
       return await operation();
     } catch {
@@ -231,9 +282,10 @@ export class OfflineStore {
 
   async #initialize(): Promise<BatchStore | undefined> {
     for (const provider of this.#providers) {
+      if (this.signal?.aborted) return undefined;
       try {
         if (provider === StorageProviders.IndexedDb) {
-          const store = new IndexedDbBatchStore(this.#name, this.#policy);
+          const store = new IndexedDbBatchStore(this.#name, this.#policy, this.signal);
           await store.read();
           this.#primary = store;
         } else {
@@ -348,7 +400,7 @@ class WebStorageBatchStore implements BatchStore {
       .sort((left, right) => left.createdAt - right.createdAt);
   }
 
-  public add(batch: StoredBatch): boolean {
+  public add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): boolean {
     const singleBatchValue = JSON.stringify({
       lastAccessTime: Date.now(),
       evts: { [batch.id]: batch },
@@ -361,7 +413,11 @@ class WebStorageBatchStore implements BatchStore {
       } catch (error) {
         if (!isQuotaError(error)) throw error;
       }
-      const candidates = evictionCandidates(batches, this.policy, true);
+      const candidates = evictionCandidates(
+        batches.filter(({ id }) => !protectedIds?.has(id)),
+        this.policy,
+        true,
+      );
       if (!candidates.length) return false;
       const ids = new Set(candidates.map((item) => item.id));
       batches = batches.filter((item) => !ids.has(item.id));
@@ -374,8 +430,31 @@ class WebStorageBatchStore implements BatchStore {
     return rest.length !== batches.length && this.#write(rest);
   }
 
+  public replace(id: string, body: string, retryAt?: number): boolean {
+    const batches = this.read();
+    const index = batches.findIndex((batch) => batch.id === id);
+    if (index < 0) return false;
+    batches[index] = { ...batches[index], body, retryAt };
+    return this.#write(batches);
+  }
+
   public clear(): boolean {
     this.storage.removeItem(this.name);
+    this.storage.removeItem(`${this.name}|cooldown`);
+    return true;
+  }
+
+  public readCooldown(now: number): number {
+    const key = `${this.name}|cooldown`;
+    const value = this.storage.getItem(key);
+    const deadline = Number(value);
+    if (Number.isFinite(deadline) && deadline > now) return deadline;
+    if (value !== null) this.storage.removeItem(key);
+    return 0;
+  }
+
+  public writeCooldown(deadline: number): boolean {
+    this.storage.setItem(`${this.name}|cooldown`, String(deadline));
     return true;
   }
 
@@ -396,7 +475,10 @@ class WebStorageBatchStore implements BatchStore {
   }
 
   #write(batches: readonly StoredBatch[], limit = Infinity): boolean {
-    if (!batches.length) return this.clear();
+    if (!batches.length) {
+      this.storage.removeItem(this.name);
+      return true;
+    }
     const value = JSON.stringify({
       lastAccessTime: Date.now(),
       evts: Object.fromEntries(batches.map((batch) => [batch.id, batch])),
@@ -412,9 +494,10 @@ class IndexedDbBatchStore implements BatchStore {
   public constructor(
     readonly name: string,
     readonly policy: StoragePolicy,
+    private readonly signal?: AbortSignal,
   ) {}
 
-  public async add(batch: StoredBatch): Promise<boolean> {
+  public async add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): Promise<boolean> {
     const insert = () =>
       this.#run(false, "readwrite", (store, result) => {
         store.add(batch);
@@ -429,7 +512,9 @@ class IndexedDbBatchStore implements BatchStore {
         const request = store.getAll();
         request.onsuccess = () => {
           const candidates = evictionCandidates(
-            (request.result as unknown[]).filter(isIndexedDbBatch),
+            (request.result as unknown[])
+              .filter(isIndexedDbBatch)
+              .filter(({ id }) => !protectedIds?.has(id)),
             this.policy,
             false,
           );
@@ -465,9 +550,35 @@ class IndexedDbBatchStore implements BatchStore {
     });
   }
 
+  public replace(id: string, body: string, retryAt?: number): Promise<boolean> {
+    return this.#run(false, "readwrite", (store, result) => {
+      const request = store.index("id").get(id);
+      request.onsuccess = () => {
+        const batch: unknown = request.result;
+        if (!isIndexedDbBatch(batch)) return;
+        store.put({ ...batch, body, retryAt });
+        result(true);
+      };
+    });
+  }
+
   public clear(): Promise<boolean> {
     return this.#run(false, "readwrite", (store, result) => {
       store.clear();
+      result(true);
+    });
+  }
+
+  public readCooldown(now: number): Promise<number> {
+    return this.#run(0, "readonly", (store, result) => {
+      const request = store.get(COOLDOWN_KEY);
+      request.onsuccess = () => result(cooldownDeadline(request.result, now));
+    });
+  }
+
+  public writeCooldown(deadline: number): Promise<boolean> {
+    return this.#run(false, "readwrite", (store, result) => {
+      store.put({ sequence: COOLDOWN_KEY, deadline });
       result(true);
     });
   }
@@ -483,7 +594,11 @@ class IndexedDbBatchStore implements BatchStore {
           return;
         }
         const batch: unknown = cursor.value;
-        if (!isIndexedDbBatch(batch) || now - batch.createdAt >= this.policy.inStorageMaxTime)
+        if (
+          cursor.primaryKey === COOLDOWN_KEY
+            ? !cooldownDeadline(batch, now)
+            : !isIndexedDbBatch(batch) || now - batch.createdAt >= this.policy.inStorageMaxTime
+        )
           cursor.delete();
         cursor.continue();
       };
@@ -500,10 +615,12 @@ class IndexedDbBatchStore implements BatchStore {
       let transaction: IDBTransaction | undefined;
       let finished = false;
       let result = fallback;
+      const abort = () => finish(false, this.signal?.reason);
       const finish = (success: boolean, error?: unknown): void => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        this.signal?.removeEventListener("abort", abort);
         if (!success) {
           try {
             transaction?.abort();
@@ -517,6 +634,11 @@ class IndexedDbBatchStore implements BatchStore {
           reject(error instanceof Error ? error : new Error("Offline storage transaction failed."));
       };
       const timer = setTimeout(() => finish(false), STORAGE_TIMEOUT_MS);
+      if (this.signal?.aborted) {
+        abort();
+        return;
+      }
+      this.signal?.addEventListener("abort", abort, { once: true });
       try {
         const request = globalThis.indexedDB.open(this.name, 1);
         request.onupgradeneeded = () => {
@@ -557,6 +679,12 @@ class IndexedDbBatchStore implements BatchStore {
   }
 }
 
+function cooldownDeadline(value: unknown, now: number): number {
+  if (!value || typeof value !== "object" || !("deadline" in value)) return 0;
+  const { deadline } = value;
+  return typeof deadline === "number" && Number.isFinite(deadline) && deadline > now ? deadline : 0;
+}
+
 function evictionCandidates<T extends StoredBatch>(
   batches: readonly T[],
   policy: StoragePolicy,
@@ -583,7 +711,8 @@ function isStoredBatch(value: unknown): value is StoredBatch {
     typeof batch.body === "string" &&
     !!batch.body &&
     Number.isSafeInteger(batch.criticalCnt) &&
-    (batch.criticalCnt ?? -1) >= 0
+    (batch.criticalCnt ?? -1) >= 0 &&
+    (batch.retryAt === undefined || (Number.isFinite(batch.retryAt) && batch.retryAt >= 0))
   );
 }
 

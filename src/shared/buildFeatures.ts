@@ -9,6 +9,9 @@ export const CUSTOMER_SDK_STATS_ENABLED = true;
 /** Replaced with false when building the self-contained CDN bundles. */
 export const CLICK_ANALYTICS_ENABLED = true;
 
+/** Replaced with false when building the self-contained CDN bundles. */
+export const OFFLINE_DELIVERY_ENABLED = true;
+
 /** Enables mixed-format startup in the Node npm initializers. */
 export const NODE_API_BRIDGE_ENABLED = false;
 

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import { createKeyValueStorage, type WebKeyValueStorage } from "../storage/keyValueStorage.js";
+import { OFFLINE_DELIVERY_ENABLED } from "../shared/buildFeatures.js";
 
 export const SESSION_BUFFER_KEY_PREFIX = "opentelemetry-buffer|";
 /** Stored UTF-16 code units per exporter; oldest batches are evicted first. */
@@ -134,11 +135,15 @@ export class SessionBuffer {
    * Keeps `body` for a buffered ID, replacing any earlier body, or removes it once delivered or
    * permanently rejected. Evicted, removed and handed-off IDs stay gone.
    */
-  public settle(id: number, body: string, keep: boolean): void {
+  public settle(id: number, body: string, keep: boolean, handoff = false): boolean | void {
+    if (OFFLINE_DELIVERY_ENABLED && handoff) return this.owns(id) && this.#write(id);
     const entry = this.owns(id) ? this.#entries.get(id) : undefined;
     if (!entry || (keep && !entry[2] && entry[1] === body)) return;
     if (keep) this.#entries.set(id, [entry[0], body]);
-    else this.#entries.delete(id);
+    else {
+      this.#entries.delete(id);
+      if (OFFLINE_DELIVERY_ENABLED) this.#preserved.delete(id);
+    }
     this.#write();
   }
 
@@ -187,12 +192,28 @@ export class SessionBuffer {
     return adopted;
   }
 
-  /** Removes this exporter's record and stops tracking page transitions. */
+  /** Allows another document to adopt this batch if it is still pending at shutdown. */
+  public preserveOnDispose(id: number): void {
+    this.#preserved.add(id);
+  }
+
+  readonly #preserved = new Set<number>();
+
+  /** Stops tracking page transitions and releases any pending adopted batches. */
   public dispose(): void {
     if (this.#disposed) return;
+    if (OFFLINE_DELIVERY_ENABLED && this.#preserved.size) {
+      this.#reconcile();
+      for (const id of this.#entries.keys()) {
+        if (!this.#preserved.has(id)) this.#entries.delete(id);
+      }
+    }
     this.#disposed = true;
     this.#unsubscribe();
-    this.#invalidate(this.#key);
+    if (OFFLINE_DELIVERY_ENABLED && this.#preserved.size && this.#entries.size)
+      this.#write(undefined, true);
+    else this.#invalidate(this.#key);
+    this.#preserved.clear();
     this.#persisted.clear();
     this.#entries.clear();
     // Requests that settle later must not recreate the record.
@@ -214,12 +235,13 @@ export class SessionBuffer {
     for (const id of this.#persisted) {
       this.#entries.delete(id);
       this.#live.delete(id);
+      if (OFFLINE_DELIVERY_ENABLED) this.#preserved.delete(id);
     }
     this.#released = false;
     this.#persisted.clear();
   }
 
-  #write(): void {
+  #write(retiring?: number, released = pageHidden): boolean {
     const now = Date.now();
     const parts: string[] = [];
     const persisted = new Set<number>();
@@ -229,7 +251,7 @@ export class SessionBuffer {
     const entries = [...this.#entries].sort(([, [left]], [, [right]]) => left - right).reverse();
     let full = false;
     for (const [id, [time, body, dispatched]] of entries) {
-      if (dispatched) continue;
+      if (dispatched || (OFFLINE_DELIVERY_ENABLED && id === retiring)) continue;
       const part = `[${time},${body}]`;
       // Once a batch overflows, it and every older batch are evicted. A batch that cannot fit
       // even alone is dropped without evicting older ones.
@@ -248,12 +270,26 @@ export class SessionBuffer {
     }
     const stored =
       parts.length > 0 &&
-      this.#storage.setItem(this.#key, `[${pageHidden ? 1 : 0},${parts.join(",")}]`);
+      this.#storage.setItem(this.#key, `[${released ? 1 : 0},${parts.join(",")}]`);
+    if (OFFLINE_DELIVERY_ENABLED && retiring !== undefined) {
+      if (!stored && this.#persisted.has(retiring)) {
+        if (!this.#invalidate(this.#key)) return false;
+        this.#persisted.clear();
+      }
+      this.#entries.delete(retiring);
+      this.#persisted.delete(retiring);
+      this.#preserved.delete(retiring);
+    }
     // Bound memory even when an older stored snapshot cannot be invalidated.
-    for (const id of dropped) this.#entries.delete(id);
+    for (const id of dropped) {
+      this.#entries.delete(id);
+      if (OFFLINE_DELIVERY_ENABLED) this.#preserved.delete(id);
+    }
     // A failed write is not terminal while an older record may still be adopted.
-    if (!stored && this.#persisted.size && !this.#invalidate(this.#key)) return;
-    this.#released = stored && pageHidden;
+    if (!stored && this.#persisted.size && !this.#invalidate(this.#key))
+      return OFFLINE_DELIVERY_ENABLED && retiring !== undefined;
+    this.#released = stored && released;
     this.#persisted = stored ? persisted : new Set<number>();
+    return true;
   }
 }

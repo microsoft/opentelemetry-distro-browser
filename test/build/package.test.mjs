@@ -431,6 +431,20 @@ test("browser bundles contain only ES2022 syntax and have size budgets", async (
   );
 });
 
+test("browser bundles exclude offline delivery and storage", async () => {
+  const files = await readdir(new URL("dist/browser/", root));
+  for (const file of files.filter((name) => name.endsWith(".js"))) {
+    const code = await readFile(new URL(`dist/browser/${file}`, root), "utf8");
+    const map = await readFile(new URL(`dist/browser/${file}.map`, root), "utf8");
+    assert.doesNotMatch(
+      code,
+      /opentelemetry-offline\||retainOffline|onRetryAfter|offlineReplay/,
+      file,
+    );
+    assert.doesNotMatch(map, /\/(?:offlineDelivery|offlineStore)\.ts"/, file);
+  }
+});
+
 // Post-ES2022 built-ins. Names that collide with common APIs (`with`, `transfer`, `union`) are
 // omitted to avoid false positives such as OpenTelemetry's `context.with`.
 const newerPrototypeMethods = new Set([
