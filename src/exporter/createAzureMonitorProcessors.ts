@@ -10,10 +10,9 @@ import {
 } from "@opentelemetry/sdk-trace";
 import { AzureMonitorSamplingLogRecordProcessor } from "../samplingLogRecordProcessor.js";
 import { StartupQueue } from "../shared/startupQueue.js";
-import { ingestionRequestPolicies, type AzureMonitorOptions } from "./base.js";
+import { ingestionRequestPolicies, offlinePolicies, type AzureMonitorOptions } from "./base.js";
 import type { IngestionRequestSettings } from "./requestSettings.js";
 import { CUSTOMER_SDK_STATS_ENABLED, OFFLINE_DELIVERY_ENABLED } from "../shared/buildFeatures.js";
-import { offlinePolicies, unloadBeaconPolicies, type AzureMonitorOptions } from "./base.js";
 import { AzureMonitorLogRecordExporter } from "./log.js";
 import { AzureMonitorSpanExporter } from "./trace.js";
 import { sessionBufferStorage } from "./sessionBuffer.js";

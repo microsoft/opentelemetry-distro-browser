@@ -160,8 +160,12 @@ describe("Azure Monitor offline delivery", () => {
     storageKeyPrefix: string,
     key = TEST_INSTRUMENTATION_KEY,
     providers: readonly (1 | 2 | 3)[] = [StorageProviders.LocalStorage],
+    transport?: SendPOSTFunction,
   ) {
-    const options = { connectionString: connectionString(key) };
+    const options: AzureMonitorOptions = {
+      connectionString: connectionString(key),
+      ...(transport && { httpXHROverride: { sendPOST: transport }, alwaysUseXhrOverride: true }),
+    };
     offlinePolicies.set(options, (destination) =>
       createOfflineDelivery(destination, {
         enabled: true,
@@ -271,6 +275,73 @@ describe("Azure Monitor offline delivery", () => {
       finishBody();
       await liveExport;
     }
+  });
+
+  it("defers an adopted batch until the shared Retry-After deadline", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const response = new Response("", { status: 503, headers: { "Retry-After": "60" } });
+    let finishBody!: () => void;
+    const body = new Promise<string>((resolve) => {
+      finishBody = () => resolve("");
+    });
+    const readBody = vi.spyOn(response, "text").mockReturnValue(body);
+    const fetch = stubFetch().mockResolvedValueOnce(response);
+    const prefix = crypto.randomUUID();
+    const original = offlineClient(prefix);
+    const delivery = exportAsync(original, [envelope("adopted during cooldown")]);
+    try {
+      await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+      hidePage();
+      loadPage();
+      const replacement = offlineClient(prefix);
+      restorePage();
+      await replacement.forceFlush();
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(bufferKeys()).toEqual([]);
+
+      clock.mockReturnValue(now + 60_001);
+      await replacement.forceFlush();
+      expect(sentNames(fetch)).toEqual([["adopted during cooldown"], ["adopted during cooldown"]]);
+    } finally {
+      finishBody();
+      await delivery;
+    }
+  });
+
+  it("does not resend a replay acknowledged by a custom transport after the fetch timeout", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const timeout = new AbortController();
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === 5_000 ? timeout.signal : nativeTimeout(ms),
+    );
+    let acknowledge: OnCompleteCallback | undefined;
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => {
+      if (acknowledge) complete(200, {});
+      else acknowledge = complete;
+    });
+    const client = offlineClient(
+      crypto.randomUUID(),
+      TEST_INSTRUMENTATION_KEY,
+      [StorageProviders.LocalStorage],
+      sendPOST,
+    );
+    await exportAsync(client, [envelope("slow acknowledgement")]);
+    online.mockReturnValue(true);
+    const replay = client.forceFlush();
+    await vi.waitFor(() => expect(sendPOST).toHaveBeenCalledOnce());
+    clock.mockReturnValue(now + 5_001);
+    timeout.abort();
+    acknowledge?.(200, {});
+    await replay;
+    clock.mockReturnValue(now + 70_000);
+    await client.forceFlush();
+    expect(sendPOST).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])(

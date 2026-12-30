@@ -415,7 +415,6 @@ export class Sender {
     retryCodes?: string | readonly string[],
   ): Promise<SenderResultType> {
     assertActive(request);
-    const signal = request.signal;
     let releaseAttempt: (() => void) | undefined;
     let transport: Promise<unknown> | undefined;
     const unloading = request.unloading === true;
@@ -431,6 +430,12 @@ export class Sender {
               ? this.#disableBeacon()
               : this.#disableBeacon))));
     const override = useOverride ? settings.httpXHROverride : undefined;
+    // The override has no cancellation contract. Wait for its callback rather than
+    // retrying a request that may still succeed after a native fetch timeout.
+    const signal =
+      OFFLINE_DELIVERY_ENABLED && request.offlineReplay && !override && request.signal
+        ? AbortSignal.any([request.signal, AbortSignal.timeout(5_000)])
+        : request.signal;
     if (!override && !fetch) {
       if (unloading) return this.#sendWithBeacon(request);
       throw new Error("Fetch is unavailable and no custom transport is configured.");

@@ -163,8 +163,11 @@ class OfflineDelivery implements OfflinePolicy {
     body: string,
     envelopes: readonly AzureMonitorEnvelope[],
     buffer?: SessionBuffer,
-    id = buffer?.add(body),
+    id?: number,
   ): Promise<SenderResultType> {
+    // An explicit ID is supplied only for a batch adopted from the previous document.
+    const adopted = id !== undefined;
+    id ??= buffer?.add(body);
     const backup = buffer &&
       id !== undefined && {
         owns: () => buffer.owns(id),
@@ -175,7 +178,15 @@ class OfflineDelivery implements OfflinePolicy {
       };
     if (id !== undefined) buffer?.begin(id);
     try {
-      if ((await this.#send(body, envelopes, false, undefined, backup || undefined)) !== undefined)
+      const cooldown = adopted
+        ? await this.#locked(async () => Math.max(await this.#readCooldown(), this.#cooldown), true)
+        : undefined;
+      if (adopted && cooldown === undefined)
+        throw new Error("Azure Monitor could not check the cooldown for an adopted batch.");
+      if (
+        (await this.#send(body, envelopes, false, undefined, backup || undefined, cooldown)) !==
+        undefined
+      )
         throw new Error("Azure Monitor batch could not be sent or stored.");
       return { transport: "fetch", statusCode: 200, result: "" };
     } finally {
@@ -220,8 +231,8 @@ class OfflineDelivery implements OfflinePolicy {
         const now = Date.now();
         const stores = [this.#store, ...this.#recovery];
         let unavailable = false;
-        const [deadlines, stored] = await Promise.all([
-          Promise.all(stores.map((store) => store.readCooldown(now))),
+        const [deadline, stored] = await Promise.all([
+          this.#readCooldown(now),
           Promise.all(
             stores.map(async (store) => {
               const batches = await store.read(() => {
@@ -231,7 +242,7 @@ class OfflineDelivery implements OfflinePolicy {
             }),
           ),
         ]);
-        const cooldown = (this.#cooldown = Math.max(this.#cooldown, ...deadlines));
+        const cooldown = (this.#cooldown = Math.max(this.#cooldown, deadline));
         const entries = stored
           .flat()
           .filter(({ batch }) => !skipped.has(batch.id))
@@ -328,11 +339,18 @@ class OfflineDelivery implements OfflinePolicy {
     return JSON.stringify([this.#lockName, id]);
   }
 
+  async #readCooldown(now = Date.now()): Promise<number> {
+    const deadlines = await Promise.all(
+      [this.#store, ...this.#recovery].map((store) => store.readCooldown(now)),
+    );
+    return Math.max(...deadlines);
+  }
+
   async #shareCooldown(deadline: number, current?: number): Promise<void> {
     const now = Date.now();
     if (deadline <= now) return;
     const stores = [this.#store, ...this.#recovery];
-    current ??= Math.max(...(await Promise.all(stores.map((store) => store.readCooldown(now)))));
+    current ??= await this.#readCooldown(now);
     this.#cooldown = Math.max(this.#cooldown, current, deadline);
     if (deadline >= current) {
       const written = await Promise.all(stores.map((store) => store.writeCooldown(this.#cooldown)));
@@ -362,12 +380,14 @@ class OfflineDelivery implements OfflinePolicy {
     replay: boolean,
     onRetryAfter?: (retryAt: number) => void,
     backup?: OfflineBackup,
+    cooldown = 0,
   ): Promise<string | undefined> {
     const { sender, signal, stats, classify } = this.destination;
     let remaining: string | undefined = body;
-    if (globalThis.navigator.onLine === false) {
+    const deferred = cooldown > Date.now();
+    if (globalThis.navigator.onLine === false || deferred) {
       if (replay) return body;
-      if (await this.#save(body, undefined, backup)) return undefined;
+      if (await this.#save(body, deferred ? cooldown : undefined, backup)) return undefined;
       if (backup?.owns() !== false && !backup?.retain())
         stats?.countEnvelopes("Dropped", envelopes, "CLIENT_EXCEPTION");
       return body;
@@ -381,9 +401,7 @@ class OfflineDelivery implements OfflinePolicy {
         body: new TextEncoder().encode(body),
         contentType: "application/json",
         envelopes,
-        signal: replay
-          ? AbortSignal.any([signal, this.#stop.signal, AbortSignal.timeout(5_000)])
-          : signal,
+        signal: replay ? AbortSignal.any([signal, this.#stop.signal]) : signal,
         retry: !replay,
         offlineReplay: replay,
         active: replay ? () => !isUnloading() : backup?.owns,
