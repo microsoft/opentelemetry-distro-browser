@@ -75,13 +75,13 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
           (count as number) <= 0 ||
           (count as number) > 2_147_483_647)) ||
       attributes["browser.custom_metric.std_dev"] !== undefined ||
-      (count === 1 && [min, max].some((bound) => bound !== undefined && bound !== value)) ||
-      // With a count, value is a total. Allow rounding accumulated while summing observations.
       (typeof count === "number" &&
-        ((typeof min === "number" &&
-          min - (value as number) / count > Math.abs(min) * Number.EPSILON * count) ||
-          (typeof max === "number" &&
-            (value as number) / count - max > Math.abs(max) * Number.EPSILON * count)))
+        !isMetricAggregateInRange(
+          value as number,
+          count,
+          min as number | undefined,
+          max as number | undefined,
+        ))
     ) {
       try {
         reportWithoutTelemetry(() => diag.warn("Custom metric dropped; invalid fields."));
@@ -92,6 +92,29 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
     }
   }
   return true;
+}
+
+function isMetricAggregateInRange(
+  value: number,
+  count: number,
+  min: number | undefined,
+  max: number | undefined,
+): boolean {
+  if (count === 1) return [min, max].every((bound) => bound === undefined || bound === value);
+  // Normalize before combining bounds to avoid overflow and preserve subnormal observations.
+  const scale = Math.max(
+    Math.abs(value / count),
+    Math.abs(min ?? 0),
+    Math.abs(max ?? 0),
+    Number.MIN_VALUE,
+  );
+  const average = value / scale / count;
+  const lower = min === undefined ? -Infinity : min / scale;
+  const upper = max === undefined ? Infinity : max / scale;
+  // Both extrema represent actual observations, so reserve one occurrence of each.
+  const offset = min !== undefined && max !== undefined ? (upper - lower) / count : 0;
+  const tolerance = Number.EPSILON * (count + 2);
+  return average >= lower + offset - tolerance && average <= upper - offset + tolerance;
 }
 
 export function isUnloading(): boolean {

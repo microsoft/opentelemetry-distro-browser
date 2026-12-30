@@ -199,6 +199,40 @@ describe("Azure Monitor log envelope mapping", () => {
   );
 
   it.each([
+    [10, 40],
+    [-40, -10],
+    [-10, 40],
+    [0, 0],
+    [0.1, 0.2],
+    [-0.1, 0.2],
+    [-Number.MAX_VALUE, Number.MAX_VALUE],
+    [Number.MAX_VALUE / 4, Number.MAX_VALUE / 2],
+    [Number.MIN_VALUE, Number.MIN_VALUE * 2],
+    [10, 40, 10, 40],
+    [10, 40, 20, 30],
+    [-Number.MAX_VALUE, Number.MAX_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE],
+  ])("preserves valid aggregate totals represented by observations %j", (...readings) => {
+    const total = readings.reduce((sum, value) => sum + value, 0);
+    const min = Math.min(...readings);
+    const max = Math.max(...readings);
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "bounded.total",
+        "browser.custom_metric.value": total,
+        "browser.custom_metric.sample_count": readings.length,
+        "browser.custom_metric.min": min,
+        "browser.custom_metric.max": max,
+      },
+    });
+    const [envelope] = logToEnvelopes(record, instrumentationKey);
+    expect(envelope?.data.baseData).toMatchObject({
+      metrics: [{ name: "bounded.total", kind: 0, value: total, count: readings.length, min, max }],
+    });
+    expect(record.attributes["browser.custom_metric.value"]).toBe(total);
+  });
+
+  it.each([
     { "browser.custom_metric.name": undefined },
     { "browser.custom_metric.name": "" },
     { "browser.custom_metric.name": " \t\n " },
@@ -244,6 +278,21 @@ describe("Azure Monitor log envelope mapping", () => {
       ...Object.fromEntries(
         Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
       ),
+    })),
+    ...[
+      { value: 60, count: 2, min: 10, max: 40 },
+      { value: 40, count: 2, min: 10, max: 40 },
+      { value: -60, count: 2, min: -40, max: -10 },
+      { value: -40, count: 2, min: -40, max: -10 },
+      { value: 50, count: 4, min: 10, max: 40 },
+      { value: 150, count: 4, min: 10, max: 40 },
+      { value: Number.MAX_VALUE, count: 2, min: -Number.MAX_VALUE, max: Number.MAX_VALUE },
+      { value: Number.MIN_VALUE * 4, count: 2, min: Number.MIN_VALUE, max: Number.MIN_VALUE * 2 },
+    ].map(({ value, count, min, max }) => ({
+      "browser.custom_metric.value": value,
+      "browser.custom_metric.sample_count": count,
+      "browser.custom_metric.min": min,
+      "browser.custom_metric.max": max,
     })),
     { "browser.custom_metric.std_dev": 1 },
   ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {

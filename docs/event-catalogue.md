@@ -138,6 +138,9 @@ because Azure did not retain it in stored-value verification.
 When `sample_count` is explicitly `1`, each supplied minimum or maximum must equal `value`.
 With a supplied count, the average must fall within the supplied bounds, allowing rounding
 accumulated while summing observations.
+When both extrema and a count greater than one are supplied, the total must also allow at least
+one observation at each extremum. For a count of two, the total must equal `min + max`, allowing
+the same rounding tolerance.
 
 These are distribution extension conventions, not stable upstream metric semantic conventions.
 Ordinary logs, numeric attributes, custom events and Web Vitals are not automatically converted.
