@@ -962,6 +962,27 @@ describe("request settings runtime configuration", () => {
     expect(controller.snapshot().azureMonitor.httpXHROverride).not.toBe(first);
   });
 
+  it("keeps a restored override unchanged after rejecting a different method", async () => {
+    const { controller } = create();
+    const sendPOST = vi.fn();
+    const transport = { sendPOST };
+    const patch = { azureMonitor: { httpXHROverride: transport } };
+    await controller.updateCfg(patch);
+    const committed = controller.snapshot();
+
+    transport.sendPOST = vi.fn();
+    await expect(
+      controller.updateCfg(
+        invalid({ azureMonitor: { httpXHROverride: transport, alwaysUseXhrOverride: "true" } }),
+      ),
+    ).rejects.toThrow("alwaysUseXhrOverride must be a boolean");
+    expect(controller.snapshot()).toBe(committed);
+
+    transport.sendPOST = sendPOST;
+    expect(await controller.updateCfg(patch)).toEqual({ revision: 1, changedPaths: [] });
+    expect(controller.snapshot()).toBe(committed);
+  });
+
   it("accepts class data-method overrides and rejects accessor-based override inputs", async () => {
     class GoodTransport {
       sendPOST(
