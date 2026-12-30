@@ -46,6 +46,9 @@ All notable changes to this package are documented in this file.
   The generated loader accepts data-only custom headers, CORP policy, and the override selection
   flag. Transport callbacks remain programmatic, and standalone exporter settings remain startup-only.
 - Add `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
+- Add an editable Application Insights workbook for Browser Web Vitals with group and page
+  drill-down. See the [workbook setup guide](docs/event-catalogue.md#view-web-vitals-in-application-insights).
+- Add startup-only `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
   Application Insights JS-compatible custom ingestion transports in the distribution and
   standalone Azure Monitor exporters.
 - Document the [Azure Monitor telemetry wire format](docs/azure-monitor-telemetry-contract.md)

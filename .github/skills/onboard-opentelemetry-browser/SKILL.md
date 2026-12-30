@@ -1,6 +1,6 @@
 ---
 name: onboard-opentelemetry-browser
-description: Onboard browser applications to @microsoft/opentelemetry-browser with Azure Monitor or OTLP. Use when a customer asks how to add browser telemetry, use the CDN loader snippet, install the npm package, configure automatic or manual telemetry, or validate an integration. Also use when preparing or reviewing distro release PRs that update CHANGELOG.md and the root package.json version, to check Rayfin integration and documentation updates.
+description: Onboard browser applications to @microsoft/opentelemetry-browser with Azure Monitor or OTLP. Use when a customer asks how to add browser telemetry, use the CDN loader snippet, install the npm package, configure automatic or manual telemetry, validate an integration, or create a workbook or troubleshoot Web Vitals in Application Insights. Also use when preparing or reviewing distro release PRs that update CHANGELOG.md and the root package.json version, to check Rayfin integration and documentation updates.
 ---
 
 # Onboard OpenTelemetry Browser
@@ -279,6 +279,54 @@ Verify the smallest observable path after making changes:
 Do not claim success from a loaded script alone. Successful onboarding requires initialization and
 an observed telemetry item at the destination. Report CSP, ad blocker, browser privacy control,
 network, ingestion, and configuration failures separately.
+
+### Find Web Vitals
+
+1. Verify the app opted in to Web Vitals for its SDK version. For npm setup, check
+   that the app awaits `getInstrumentations({ webVitals: { enabled: true } })` and passes the result to the SDK.
+2. For Azure Monitor, open **Logs** on the app's Application Insights resource and follow the
+   [Web Vitals query and troubleshooting guide](https://github.com/microsoft/opentelemetry-distro-browser/blob/main/docs/event-catalogue.md#view-web-vitals-in-application-insights).
+   Use the customer's resource, not a demo workbook.
+3. If there are no rows, check the destination, time range and page interaction or lifecycle.
+   Do not interpret missing data as good performance. Report the sample count with any percentile.
+4. For OTLP or custom exporters, look for `browser.web_vital` in the configured destination's logs;
+   the Application Insights KQL is not portable to other backends.
+
+### Create a Browser Web Vitals workbook
+
+Use this workflow only when asked to create a saved workbook. For discovery or troubleshooting,
+use the Logs workflow above without making Azure changes.
+
+1. Read these instructions and the [official template](../../../docs/browser-web-vitals.workbook.json)
+   from the same commit in the official distro repository, not from separate branch URLs. Stop if
+   the template is unavailable or is not a `Notebook/1.0` workbook with items. Before uploading,
+   review the exact notebook's queries, resource scopes, links, actions, and renderer settings,
+   including nested items. For routine customization, create the official workbook first, then edit
+   your copy in Azure.
+2. With the user's authenticated Azure CLI context, resolve the exact Application Insights resource
+   (subscription, resource group, name, location, and ARM ID). Do not ask for a connection string or
+   access token. List workbooks in the destination group and ask for a different name if it is in
+   use. Show the resolved destination and proposed name, and confirm before writing.
+3. Use the [Workbooks REST API](https://learn.microsoft.com/rest/api/application-insights/workbooks/create-or-update?view=rest-application-insights-2021-08-01)
+   with `api-version=2021-08-01` to create a shared workbook at a **new GUID** in that resource
+   group. Set the location to the selected resource's location, `properties.displayName` to the
+   confirmed name, `properties.category` to `workbook`, and `properties.sourceId` to the selected
+   resource's ARM ID. In the notebook being sent, set `fallbackResourceIds` to an array containing
+   only that same ID. Serialize the notebook as the string `properties.serializedData`. Do not
+   change the template on disk, modify existing workbooks or permissions, or generate telemetry.
+4. Read back the created workbook with `canFetchContent=true` and verify its name, source, and
+   notebook content. Give the confirmed workbook name and the navigation path: open the selected
+   **Application Insights** resource, select **Workbooks**, and open the workbook by name.
+   The user can open **Edit** and **Save** there.
+5. Return the direct Azure portal URL without opening a browser or asking the user to sign in.
+   For Azure public cloud, use `https://portal.azure.com/#@{tenantId}/resource{workbookId}/workbook`.
+   Get `tenantId` for the destination subscription from `az account show --subscription`, and
+   use the full workbook ARM `id` from step 4, including its leading slash. Keep the slashes
+   in the ARM ID; it already ends in the new workbook GUID. For other clouds use the active
+   Azure cloud's portal HTTPS origin from `az cloud show`; if unavailable, give the navigation
+   above instead of guessing. Use an absolute HTTPS link, never a browser-local or VS Code URL.
+   ARM verification confirms the resource exists, not that the portal rendered it. The link
+   uses the user's normal portal session and does not grant access.
 
 ## Review distro release PRs
 

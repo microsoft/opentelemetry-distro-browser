@@ -1,0 +1,1668 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "name": "experience-introduction",
+      "content": {
+        "json": "# Browser experience\nSelect a browser and region group, then a page to see its history. Use the controls below to set the time range and data scope for all sections."
+      }
+    },
+    {
+      "type": 9,
+      "name": "data-scope-controls",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "above",
+        "parameters": [
+          {
+            "id": "5f1f2c86-1a76-47fc-9e45-6b6133c89ba5",
+            "version": "KqlParameterItem/1.0",
+            "name": "DataScope",
+            "type": 2,
+            "defaultValue": "customer",
+            "value": "customer",
+            "label": "Data scope",
+            "description": "Tagged synthetic data is for demonstration, not production analysis.",
+            "isRequired": true,
+            "multiSelect": false,
+            "typeSettings": { "showDefault": false },
+            "jsonData": "[{\"value\":\"customer\",\"label\":\"Exclude tagged demo data\"},{\"value\":\"all\",\"label\":\"Include tagged demo data\"}]"
+          },
+          {
+            "id": "51be4321-cd3b-4f7c-a42f-69f759af8e82",
+            "version": "KqlParameterItem/1.0",
+            "name": "HelpTopic",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "none",
+            "value": "none"
+          },
+          {
+            "id": "a82fd63c-a91c-41e6-8a62-246aeaa82ee1",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Time range",
+            "type": 4,
+            "isRequired": true,
+            "value": { "durationMs": 86400000 },
+            "typeSettings": {
+              "selectableValues": [
+                { "durationMs": 3600000 },
+                { "durationMs": 21600000 },
+                { "durationMs": 86400000 },
+                { "durationMs": 172800000 },
+                { "durationMs": 604800000 },
+                { "durationMs": 2419200000 },
+                { "durationMs": 2592000000 },
+                { "durationMs": 5184000000 }
+              ],
+              "allowCustom": true
+            },
+            "description": "Filters event timestamps in all sections."
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "scope-help-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "scope"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "scope",
+            "linkLabel": "Scope & time",
+            "postText": "Choose data and time once.",
+            "style": "link",
+            "icon": "Info",
+            "id": "bfb6ceeb-e82b-44f3-b7ca-7932a8b1e01c"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "scope-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "scope"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "scope-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "90ee1843-e1bb-4ff6-9672-f16841e517bb"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "scope-guide",
+            "content": {
+              "json": "**Scope:** Tagged synthetic sample data is excluded by default. Choose **Include tagged demo data** to view it alongside other events. Synthetic data is not production evidence; untagged synthetic traffic can appear in either scope.\n\n**Time:** One range applies to all charts."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 1,
+      "name": "target-explanation",
+      "content": {
+        "json": "## 1 · Web Vitals at a glance\nLower is better. Values are milliseconds, except CLS. Each tile summarizes what the vital measures."
+      }
+    },
+    {
+      "type": 11,
+      "name": "vitals-help-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "vitals"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "vitals",
+            "linkLabel": "Vital definitions and p75",
+            "postText": "75% of values are at or below it.",
+            "style": "link",
+            "icon": "Info",
+            "id": "73be1a08-66cf-4f6a-8fbf-3b816ab314c6"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "vitals-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "vitals"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "vitals-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "874e2826-47d1-4364-bd1f-0855368f18d6"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "vitals-guide",
+            "content": {
+              "json": "**p75:** 75% of observed values are at or below this value.\n\n| Metric | Good ≤ | Needs improvement ≤ |\n|---|---:|---:|\n| LCP · Largest Contentful Paint | 2,500 ms | 4,000 ms |\n| INP · Interaction to Next Paint | 200 ms | 500 ms |\n| CLS · Cumulative Layout Shift | 0.1 | 0.25 |\n| FCP · First Contentful Paint | 1,800 ms | 3,000 ms |\n| TTFB · Time to First Byte | 800 ms | 1,800 ms |\n\nAbove the second limit is poor. TTFB bands are guidance. No data does not mean good.\n\n**INP:** Each page reports a latency near its slowest qualifying interaction. The tile shows p75 across those page observations.\n\n**CLS:** Each page reports the highest cumulative score from a burst of unexpected layout shifts. The score is unitless."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "vital-targets",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Targets = datatable(Order:int, Vital:string, VitalName:string, Definition:string, GoodLimit:real, PoorLimit:real, Unit:string, GoodLabel:string) [\n    1, \"lcp\", \"LCP p75\", \"Time to show the largest visible content\", 2500.0, 4000.0, \" ms\", \"2500 ms\",\n    2, \"inp\", \"INP p75\", \"From interaction to next paint\", 200.0, 500.0, \" ms\", \"200 ms\",\n    3, \"cls\", \"CLS p75\", \"Score of unexpected layout shifts\", 0.1, 0.25, \" score\", \"0.1 (unitless)\",\n    4, \"fcp\", \"FCP p75\", \"Time to show the first visible content\", 1800.0, 3000.0, \" ms\", \"1800 ms\",\n    5, \"ttfb\", \"TTFB p75\", \"Navigation to first byte of the response\", 800.0, 1800.0, \" ms\", \"800 ms (guidance)\"\n];\nlet Observed = customEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital in (Targets | project Vital) and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, Value) by cloud_RoleName, session_Id, Vital, ObservationId\n| summarize P75 = percentile(Value, 75), Observations = count() by Vital;\nTargets\n| join kind=leftouter Observed on Vital\n| extend Observations = coalesce(Observations, 0)\n| project Order, VitalName, Definition,\n    Result = iff(Observations == 0, \"No data\", strcat(tostring(iff(Vital == \"cls\", round(P75, 3), round(P75, 1))), Unit, \" · \", case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\"))),\n    Detail = iff(Observations == 0, \"No valid observations\", strcat(tostring(Observations), \" observations\", iff(Observations < 100, \" · low sample\", \"\"), \" · Good ≤ \", GoodLabel))\n| order by Order asc",
+        "size": 4,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "tiles",
+        "timeContextFromParameter": "TimeRange",
+        "tileSettings": {
+          "titleContent": { "columnMatch": "VitalName", "formatter": 1 },
+          "subtitleContent": { "columnMatch": "Definition", "formatter": 1 },
+          "rightContent": { "columnMatch": "Result", "formatter": 1 },
+          "secondaryContent": { "columnMatch": "Detail", "formatter": 1 },
+          "showBorder": true,
+          "size": "auto",
+          "sortCriteriaField": "Order",
+          "sortOrderField": 1
+        }
+      }
+    },
+    {
+      "type": 1,
+      "name": "exploration-heading",
+      "content": {
+        "json": "## 2 · Browser & region health\nPoor groups first. Open the other categories only when needed."
+      }
+    },
+    {
+      "type": 9,
+      "name": "experience-controls",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "above",
+        "parameters": [
+          {
+            "id": "fbc3bbe7-7153-4b6c-9e6d-c9102f25e888",
+            "version": "KqlParameterItem/1.0",
+            "name": "SelectedVital",
+            "label": "Experience",
+            "description": "Choose the metric to investigate. Summary cards show all groups.",
+            "type": 2,
+            "isRequired": true,
+            "multiSelect": false,
+            "typeSettings": { "showDefault": false },
+            "jsonData": "[{\"value\":\"lcp\",\"label\":\"LCP (ms)\"},{\"value\":\"inp\",\"label\":\"INP (ms)\"},{\"value\":\"cls\",\"label\":\"CLS (unitless)\"},{\"value\":\"fcp\",\"label\":\"FCP (ms)\"},{\"value\":\"ttfb\",\"label\":\"TTFB (ms)\"}]",
+            "defaultValue": "inp",
+            "value": "fcp"
+          },
+          {
+            "id": "742b12eb-42b0-4b77-8a3c-a73d06323a11",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeBin",
+            "label": "Time grouping",
+            "description": "Group history by UTC hour, day, or 7-day interval.",
+            "type": 2,
+            "isRequired": true,
+            "multiSelect": false,
+            "typeSettings": { "showDefault": false },
+            "jsonData": "[{\"value\":\"1h\",\"label\":\"Hourly\"},{\"value\":\"1d\",\"label\":\"Daily\"},{\"value\":\"7d\",\"label\":\"7-day bins\"}]",
+            "defaultValue": "1h",
+            "value": "1h"
+          },
+          {
+            "id": "01491ba1-d57b-45d2-8d28-ad6f43297374",
+            "version": "KqlParameterItem/1.0",
+            "name": "GroupPage",
+            "label": "Group list page",
+            "description": "Enter a page number (1, 2, …). Each health band shows up to 100 groups per page. Summary counts cover all pages.",
+            "type": 1,
+            "isRequired": true,
+            "value": "1"
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "hotspot-help-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "hotspot"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "hotspot",
+            "linkLabel": "How to read groups",
+            "postText": "Select a group to inspect its pages.",
+            "style": "link",
+            "icon": "Info",
+            "id": "c3ceb0ec-b579-4a45-88d6-1e5c784e76e4"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "hotspot-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "hotspot"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "hotspot-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "9bf0d23d-8af1-4e34-bcc2-d7321431a20b"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "hotspot-guide",
+            "content": {
+              "json": "**Poor** is shown first; **Needs improvement** and **Good** open on click. Groups use their p75 band.\n\nSelect a group to view its pages and charts. Groups do not establish root cause.\n\nGroups marked **(simulated)** use browser and region labels from tagged demo events."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 9,
+      "name": "hotspot-selection-state",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "above",
+        "parameters": [
+          {
+            "id": "a6c0782e-a07c-44bd-bef2-051912a437e5",
+            "version": "KqlParameterItem/1.0",
+            "name": "SelectedCohort",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "[]",
+            "value": "[]"
+          },
+          {
+            "id": "fde3a7e4-47ba-48c6-943a-c4436b26b737",
+            "version": "KqlParameterItem/1.0",
+            "name": "SelectedPage",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "[]",
+            "value": "[]"
+          },
+          {
+            "id": "0c0e43e9-c68e-4e66-a10a-b93a3136e22d",
+            "version": "KqlParameterItem/1.0",
+            "name": "ShowGood",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "false",
+            "value": "false"
+          },
+          {
+            "id": "466413d8-21ca-4cd6-8798-0d182beed2b0",
+            "version": "KqlParameterItem/1.0",
+            "name": "ShowNeedsImprovement",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "false",
+            "value": "false"
+          },
+          {
+            "id": "2fb79e39-49dc-43fd-bcb8-e3c749d93c4e",
+            "version": "KqlParameterItem/1.0",
+            "name": "ShowTrendDetails",
+            "type": 1,
+            "isGlobal": true,
+            "isHiddenWhenLocked": true,
+            "defaultValue": "false",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "health-category-summary",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| extend Application = tostring(cloud_RoleName)\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), PoorObservations = countif(Rating == \"poor\"), P75 = percentile(Value, 75) by Application, Browser, Country, State\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\")\n| summarize PoorGroups=countif(Health == \"Poor\"), ImproveGroups=countif(Health == \"Needs improvement\"), GoodGroups=countif(Health == \"Good\")\n| project Summary = iff(PoorGroups + ImproveGroups + GoodGroups == 0, \"**No valid observations in this range.**\", strcat(\"**\", PoorGroups, \" poor** · \", ImproveGroups, \" needs improvement · \", GoodGroups, \" good\"))",
+        "size": 4,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Group summary",
+        "visualization": "card",
+        "noDataMessage": "No valid observations for the selected experience and time range.",
+        "textSettings": { "style": "markdown" },
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 11,
+      "name": "clear-cohort",
+      "conditionalVisibility": {
+        "parameterName": "SelectedCohort",
+        "comparison": "isNotEqualTo",
+        "value": "[]"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "34bf33b1-2cb1-480c-bd00-c1840542a153",
+            "cellValue": "SelectedCohort",
+            "linkTarget": "parameter",
+            "subTarget": "[]",
+            "linkLabel": "Clear group selection",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "browser-region-hotspots",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let GroupPage = max_of(long(1), coalesce(tolong(base64_decode_tostring('{GroupPage:base64}')), long(1)));\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| extend Application = tostring(cloud_RoleName)\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), PoorObservations = countif(Rating == \"poor\"), P75 = percentile(Value, 75) by Application, Browser, Country, State\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\")\n| where Health == \"Poor\"\n| sort by P75 desc, PoorObservations desc, Application asc, Browser asc, Country asc, State asc\n| serialize Rank = row_number()\n| where bin(Rank - 1, 100) / 100 + 1 == GroupPage\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\"), BrowserLabel = iff(isempty(Browser), \"(unknown browser)\", Browser), Region = strcat(iff(isempty(Country), \"(unknown country)\", Country), \" · \", iff(isempty(State), \"(unknown state/province)\", State))\n| project Rank, BrowserLabel, Location = strcat(Region, \" · \", iff(isempty(Application), \"(unnamed app)\", Application)), PoorObservations, Health, Summary = strcat(tostring(PoorObservations), \" poor · \", iff(Rated == 0, \"share unknown\", strcat(tostring(round(100.0 * PoorObservations / Rated, 1)), \"%\")), \" · \", tostring(Rated), \"/\", tostring(Valid), \" rated\", iff(Valid < 100, \" · low sample\", \"\")), Performance = strcat(Health, \" p75 · \", tostring(round(P75, iff('{SelectedVital}' == 'cls', 3, 1))), iff('{SelectedVital}' == 'cls', \" score\", \" ms\")), Cohort = tostring(pack_array('{SelectedVital}', '{DataScope}', Application, Browser, Country, State))",
+        "size": 3,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Poor · {SelectedVital:label}",
+        "visualization": "tiles",
+        "noDataMessage": "No groups in this health band on this page. Try an earlier page or change the time range.",
+        "tileSettings": {
+          "titleContent": {
+            "columnMatch": "BrowserLabel",
+            "formatter": 1,
+            "tooltipFormat": { "tooltip": "Select to see pages and history." }
+          },
+          "subtitleContent": {
+            "columnMatch": "Location",
+            "formatter": 1,
+            "tooltipFormat": { "tooltip": "Country · state/province · application." }
+          },
+          "leftContent": {
+            "columnMatch": "Health",
+            "formatter": 18,
+            "formatOptions": {
+              "thresholdsOptions": "colors",
+              "thresholdsGrid": [
+                {
+                  "operator": "==",
+                  "thresholdValue": "Poor",
+                  "representation": "red",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Needs improvement",
+                  "representation": "orange",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Good",
+                  "representation": "green",
+                  "text": "{0}{1}"
+                }
+              ]
+            },
+            "tooltipFormat": { "tooltip": "Performance band based on p75, not an outage status." }
+          },
+          "rightContent": { "columnMatch": "Performance", "formatter": 1 },
+          "secondaryContent": {
+            "columnMatch": "Summary",
+            "formatter": 1,
+            "tooltipFormat": {
+              "tooltip": "Poor share and rated/valid counts. Low sample: fewer than 100 observations."
+            }
+          },
+          "showBorder": true,
+          "sortCriteriaField": "Rank",
+          "sortOrderField": 1,
+          "size": "auto"
+        },
+        "timeContextFromParameter": "TimeRange",
+        "exportFieldName": "Cohort",
+        "exportParameterName": "SelectedCohort",
+        "exportDefaultValue": "[]"
+      }
+    },
+    {
+      "type": 11,
+      "name": "needs-improvement-show",
+      "conditionalVisibility": {
+        "parameterName": "ShowNeedsImprovement",
+        "comparison": "isEqualTo",
+        "value": "false"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "3e3e5e4d-d534-4d77-a174-13ec7f507586",
+            "cellValue": "ShowNeedsImprovement",
+            "linkTarget": "parameter",
+            "subTarget": "true",
+            "linkLabel": "Needs improvement — show",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "needs-improvement-hide",
+      "conditionalVisibility": {
+        "parameterName": "ShowNeedsImprovement",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "11fe323d-7e91-4cff-9bf0-d9dcb99ac495",
+            "cellValue": "ShowNeedsImprovement",
+            "linkTarget": "parameter",
+            "subTarget": "false",
+            "linkLabel": "Needs improvement — hide",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "needs-improvement-section",
+      "conditionalVisibility": {
+        "parameterName": "ShowNeedsImprovement",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "lazy",
+        "exportParameters": true,
+        "items": [
+          {
+            "type": 3,
+            "name": "needs-improvement-groups",
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let GroupPage = max_of(long(1), coalesce(tolong(base64_decode_tostring('{GroupPage:base64}')), long(1)));\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| extend Application = tostring(cloud_RoleName)\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), PoorObservations = countif(Rating == \"poor\"), P75 = percentile(Value, 75) by Application, Browser, Country, State\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\")\n| where Health == \"Needs improvement\"\n| sort by P75 desc, PoorObservations desc, Application asc, Browser asc, Country asc, State asc\n| serialize Rank = row_number()\n| where bin(Rank - 1, 100) / 100 + 1 == GroupPage\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\"), BrowserLabel = iff(isempty(Browser), \"(unknown browser)\", Browser), Region = strcat(iff(isempty(Country), \"(unknown country)\", Country), \" · \", iff(isempty(State), \"(unknown state/province)\", State))\n| project Rank, BrowserLabel, Location = strcat(Region, \" · \", iff(isempty(Application), \"(unnamed app)\", Application)), PoorObservations, Health, Summary = strcat(tostring(PoorObservations), \" poor · \", iff(Rated == 0, \"share unknown\", strcat(tostring(round(100.0 * PoorObservations / Rated, 1)), \"%\")), \" · \", tostring(Rated), \"/\", tostring(Valid), \" rated\", iff(Valid < 100, \" · low sample\", \"\")), Performance = strcat(Health, \" p75 · \", tostring(round(P75, iff('{SelectedVital}' == 'cls', 3, 1))), iff('{SelectedVital}' == 'cls', \" score\", \" ms\")), Cohort = tostring(pack_array('{SelectedVital}', '{DataScope}', Application, Browser, Country, State))",
+              "size": 3,
+              "queryType": 0,
+              "resourceType": "microsoft.insights/components",
+              "title": "Needs improvement · {SelectedVital:label}",
+              "visualization": "tiles",
+              "noDataMessage": "No groups in this health band on this page. Try an earlier page or change the time range.",
+              "tileSettings": {
+                "titleContent": {
+                  "columnMatch": "BrowserLabel",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Select to see pages and history." }
+                },
+                "subtitleContent": {
+                  "columnMatch": "Location",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Country · state/province · application." }
+                },
+                "leftContent": {
+                  "columnMatch": "Health",
+                  "formatter": 18,
+                  "formatOptions": {
+                    "thresholdsOptions": "colors",
+                    "thresholdsGrid": [
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Poor",
+                        "representation": "red",
+                        "text": "{0}{1}"
+                      },
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Needs improvement",
+                        "representation": "orange",
+                        "text": "{0}{1}"
+                      },
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Good",
+                        "representation": "green",
+                        "text": "{0}{1}"
+                      }
+                    ]
+                  },
+                  "tooltipFormat": {
+                    "tooltip": "Performance band based on p75, not an outage status."
+                  }
+                },
+                "rightContent": { "columnMatch": "Performance", "formatter": 1 },
+                "secondaryContent": {
+                  "columnMatch": "Summary",
+                  "formatter": 1,
+                  "tooltipFormat": {
+                    "tooltip": "Poor share and rated/valid counts. Low sample: fewer than 100 observations."
+                  }
+                },
+                "showBorder": true,
+                "sortCriteriaField": "Rank",
+                "sortOrderField": 1,
+                "size": "auto"
+              },
+              "timeContextFromParameter": "TimeRange",
+              "exportFieldName": "Cohort",
+              "exportParameterName": "SelectedCohort",
+              "exportDefaultValue": "[]"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "good-show",
+      "conditionalVisibility": {
+        "parameterName": "ShowGood",
+        "comparison": "isEqualTo",
+        "value": "false"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "1ac3763e-310a-4e94-9c20-d6f37959b3c6",
+            "cellValue": "ShowGood",
+            "linkTarget": "parameter",
+            "subTarget": "true",
+            "linkLabel": "Good — show",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "good-hide",
+      "conditionalVisibility": {
+        "parameterName": "ShowGood",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "43ee9d85-2641-4647-bbe6-4e0a478b308b",
+            "cellValue": "ShowGood",
+            "linkTarget": "parameter",
+            "subTarget": "false",
+            "linkLabel": "Good — hide",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "good-section",
+      "conditionalVisibility": {
+        "parameterName": "ShowGood",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "lazy",
+        "exportParameters": true,
+        "items": [
+          {
+            "type": 3,
+            "name": "good-groups",
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let GroupPage = max_of(long(1), coalesce(tolong(base64_decode_tostring('{GroupPage:base64}')), long(1)));\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| extend Application = tostring(cloud_RoleName)\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), PoorObservations = countif(Rating == \"poor\"), P75 = percentile(Value, 75) by Application, Browser, Country, State\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\")\n| where Health == \"Good\"\n| sort by P75 desc, PoorObservations desc, Application asc, Browser asc, Country asc, State asc\n| serialize Rank = row_number()\n| where bin(Rank - 1, 100) / 100 + 1 == GroupPage\n| extend Health = case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\"), BrowserLabel = iff(isempty(Browser), \"(unknown browser)\", Browser), Region = strcat(iff(isempty(Country), \"(unknown country)\", Country), \" · \", iff(isempty(State), \"(unknown state/province)\", State))\n| project Rank, BrowserLabel, Location = strcat(Region, \" · \", iff(isempty(Application), \"(unnamed app)\", Application)), PoorObservations, Health, Summary = strcat(tostring(PoorObservations), \" poor · \", iff(Rated == 0, \"share unknown\", strcat(tostring(round(100.0 * PoorObservations / Rated, 1)), \"%\")), \" · \", tostring(Rated), \"/\", tostring(Valid), \" rated\", iff(Valid < 100, \" · low sample\", \"\")), Performance = strcat(Health, \" p75 · \", tostring(round(P75, iff('{SelectedVital}' == 'cls', 3, 1))), iff('{SelectedVital}' == 'cls', \" score\", \" ms\")), Cohort = tostring(pack_array('{SelectedVital}', '{DataScope}', Application, Browser, Country, State))",
+              "size": 3,
+              "queryType": 0,
+              "resourceType": "microsoft.insights/components",
+              "title": "Good · {SelectedVital:label}",
+              "visualization": "tiles",
+              "noDataMessage": "No groups in this health band on this page. Try an earlier page or change the time range.",
+              "tileSettings": {
+                "titleContent": {
+                  "columnMatch": "BrowserLabel",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Select to see pages and history." }
+                },
+                "subtitleContent": {
+                  "columnMatch": "Location",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Country · state/province · application." }
+                },
+                "leftContent": {
+                  "columnMatch": "Health",
+                  "formatter": 18,
+                  "formatOptions": {
+                    "thresholdsOptions": "colors",
+                    "thresholdsGrid": [
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Poor",
+                        "representation": "red",
+                        "text": "{0}{1}"
+                      },
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Needs improvement",
+                        "representation": "orange",
+                        "text": "{0}{1}"
+                      },
+                      {
+                        "operator": "==",
+                        "thresholdValue": "Good",
+                        "representation": "green",
+                        "text": "{0}{1}"
+                      }
+                    ]
+                  },
+                  "tooltipFormat": {
+                    "tooltip": "Performance band based on p75, not an outage status."
+                  }
+                },
+                "rightContent": { "columnMatch": "Performance", "formatter": 1 },
+                "secondaryContent": {
+                  "columnMatch": "Summary",
+                  "formatter": 1,
+                  "tooltipFormat": {
+                    "tooltip": "Poor share and rated/valid counts. Low sample: fewer than 100 observations."
+                  }
+                },
+                "showBorder": true,
+                "sortCriteriaField": "Rank",
+                "sortOrderField": 1,
+                "size": "auto"
+              },
+              "timeContextFromParameter": "TimeRange",
+              "exportFieldName": "Cohort",
+              "exportParameterName": "SelectedCohort",
+              "exportDefaultValue": "[]"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "affected-pages-section",
+      "conditionalVisibility": {
+        "parameterName": "SelectedCohort",
+        "comparison": "isNotEqualTo",
+        "value": "[]"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "lazy",
+        "items": [
+          {
+            "type": 11,
+            "name": "pages-help-open",
+            "conditionalVisibility": {
+              "parameterName": "HelpTopic",
+              "comparison": "isNotEqualTo",
+              "value": "pages"
+            },
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "pages",
+                  "linkLabel": "How to read pages",
+                  "postText": "Select a page for its history.",
+                  "style": "link",
+                  "icon": "Info",
+                  "id": "8ac44eda-a85e-4a39-b7cd-6a9cba5ba6b0"
+                }
+              ]
+            }
+          },
+          {
+            "type": 12,
+            "name": "pages-help",
+            "conditionalVisibility": {
+              "parameterName": "HelpTopic",
+              "comparison": "isEqualTo",
+              "value": "pages"
+            },
+            "content": {
+              "version": "NotebookGroup/1.0",
+              "groupType": "editable",
+              "loadType": "always",
+              "items": [
+                {
+                  "type": 11,
+                  "name": "pages-help-close",
+                  "content": {
+                    "version": "LinkItem/1.0",
+                    "style": "toolbar",
+                    "links": [
+                      {
+                        "cellValue": "HelpTopic",
+                        "linkTarget": "parameter",
+                        "subTarget": "none",
+                        "linkLabel": "Hide help",
+                        "style": "link",
+                        "id": "f06198df-893c-42f2-b2f5-c64308e7898e"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": 1,
+                  "name": "pages-guide",
+                  "content": {
+                    "json": "Pages belong to the selected application, browser, and region. Worst poor count first; up to 20 pages.\n\n**Select a page** to view its history. All valid observations are included, including recovery periods. Page keys use the origin and path. Credentials, query strings, and fragments are omitted."
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": 3,
+            "name": "page-impact",
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where Active and (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| extend EventUrl = tostring(customDimensions[\"url.full\"]), NavigationUrl = tostring(customDimensions[\"browser.web_vital.navigation_url\"])\n| extend PageUrl = case(NavigationUrl startswith \"https://\" or NavigationUrl startswith \"http://\", NavigationUrl, EventUrl startswith \"https://\" or EventUrl startswith \"http://\", EventUrl, \"\")\n| where isnotempty(PageUrl)\n| extend PageParts = parse_url(PageUrl)\n| where isnotempty(tostring(PageParts.Host))\n| extend PageScheme = tolower(tostring(PageParts.Scheme)), PageHost = tolower(tostring(PageParts.Host)), PagePort = toint(PageParts.Port)\n| extend PageHost = iff(PageHost contains \":\" and not(PageHost startswith \"[\"), strcat(\"[\", PageHost, \"]\"), PageHost)\n| extend Page = strcat(PageScheme, \"://\", PageHost, iff(isnull(PagePort) or (PageScheme == \"https\" and PagePort == 443) or (PageScheme == \"http\" and PagePort == 80), \"\", strcat(\":\", PagePort)), \"/\", tostring(PageParts.Path))\n| extend Application = tostring(cloud_RoleName)\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), PoorObservations = countif(Rating == \"poor\"), P75 = percentile(Value, 75) by Application, Page, Browser, Country, State\n| sort by PoorObservations desc, P75 desc, Page asc, Application asc, Browser asc, Country asc, State asc\n| take 20\n| extend PageSelection=tostring(pack_array('{SelectedVital}', '{DataScope}', Application, Browser, Country, State, Page))\n| project PageSelection, Rated, Page, CohortLabel=strcat(Browser, \" · \", Country, \" · \", State, \" · \", Application), PoorObservations, Summary=strcat(iff(Rated == 0, \"Share unknown\", strcat(round(100.0 * PoorObservations / Rated, 1), \"% poor\")), \" · \", Rated, \"/\", Valid, \" rated\", iff(Valid < 100, \" · low sample\", \"\")), Performance=strcat(\"p75 \", round(P75, iff('{SelectedVital}' == 'cls', 3, 1)), iff('{SelectedVital}' == 'cls', \" score · \", \" ms · \"), case(P75 <= GoodLimit, \"Good\", P75 <= PoorLimit, \"Needs improvement\", \"Poor\"))",
+              "size": 3,
+              "queryType": 0,
+              "resourceType": "microsoft.insights/components",
+              "title": "Pages in selected group · {SelectedVital:label}",
+              "visualization": "tiles",
+              "noDataMessage": "Select a group for the current experience and data scope. Pages appear only for observations with a recorded page URL in this time range.",
+              "tileSettings": {
+                "titleContent": {
+                  "columnMatch": "Page",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Select this page to see its performance history." }
+                },
+                "subtitleContent": { "columnMatch": "CohortLabel", "formatter": 1 },
+                "leftContent": {
+                  "columnMatch": "PoorObservations",
+                  "formatter": 12,
+                  "tooltipFormat": { "tooltip": "Poor observations, not unique users." },
+                  "numberFormat": {
+                    "unit": 0,
+                    "options": {
+                      "style": "decimal",
+                      "useGrouping": true,
+                      "maximumFractionDigits": 0
+                    }
+                  }
+                },
+                "rightContent": {
+                  "columnMatch": "Summary",
+                  "formatter": 1,
+                  "tooltipFormat": { "tooltip": "Poor share and rated/valid observations." }
+                },
+                "secondaryContent": { "columnMatch": "Performance", "formatter": 1 },
+                "sortCriteriaField": "PoorObservations",
+                "sortOrderField": 2,
+                "showBorder": true,
+                "size": "full"
+              },
+              "timeContextFromParameter": "TimeRange",
+              "exportFieldName": "PageSelection",
+              "exportParameterName": "SelectedPage",
+              "exportDefaultValue": "[]"
+            }
+          },
+          {
+            "type": 12,
+            "name": "page-history-section",
+            "conditionalVisibility": {
+              "parameterName": "SelectedPage",
+              "comparison": "isNotEqualTo",
+              "value": "[]"
+            },
+            "content": {
+              "version": "NotebookGroup/1.0",
+              "groupType": "editable",
+              "loadType": "lazy",
+              "items": [
+                {
+                  "type": 11,
+                  "name": "clear-page",
+                  "conditionalVisibility": {
+                    "parameterName": "SelectedPage",
+                    "comparison": "isNotEqualTo",
+                    "value": "[]"
+                  },
+                  "content": {
+                    "version": "LinkItem/1.0",
+                    "style": "toolbar",
+                    "links": [
+                      {
+                        "id": "c9e40c27-81ca-4420-a38e-f9905e683455",
+                        "cellValue": "SelectedPage",
+                        "linkTarget": "parameter",
+                        "subTarget": "[]",
+                        "linkLabel": "Clear page selection",
+                        "style": "link"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": 3,
+                  "name": "page-change-summary",
+                  "content": {
+                    "version": "KqlItem/1.0",
+                    "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet PageSelection = parse_json(base64_decode_tostring('{SelectedPage:base64}'));\nlet ActivePage = array_length(Selection) == 6 and array_length(PageSelection) == 7 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}' and tostring(PageSelection[0]) == tostring(Selection[0]) and tostring(PageSelection[1]) == tostring(Selection[1]) and tostring(PageSelection[2]) == tostring(Selection[2]) and tostring(PageSelection[3]) == tostring(Selection[3]) and tostring(PageSelection[4]) == tostring(Selection[4]) and tostring(PageSelection[5]) == tostring(Selection[5]);\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\nlet Bins = materialize(customEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where ActivePage and tostring(cloud_RoleName) == tostring(PageSelection[2]) and Browser == tostring(PageSelection[3]) and Country == tostring(PageSelection[4]) and State == tostring(PageSelection[5])\n| extend EventUrl = tostring(customDimensions[\"url.full\"]), NavigationUrl = tostring(customDimensions[\"browser.web_vital.navigation_url\"])\n| extend PageUrl = case(NavigationUrl startswith \"https://\" or NavigationUrl startswith \"http://\", NavigationUrl, EventUrl startswith \"https://\" or EventUrl startswith \"http://\", EventUrl, \"\")\n| where isnotempty(PageUrl)\n| extend PageParts = parse_url(PageUrl)\n| where isnotempty(tostring(PageParts.Host))\n| extend PageScheme = tolower(tostring(PageParts.Scheme)), PageHost = tolower(tostring(PageParts.Host)), PagePort = toint(PageParts.Port)\n| extend PageHost = iff(PageHost contains \":\" and not(PageHost startswith \"[\"), strcat(\"[\", PageHost, \"]\"), PageHost)\n| extend Page = strcat(PageScheme, \"://\", PageHost, iff(isnull(PagePort) or (PageScheme == \"https\" and PagePort == 443) or (PageScheme == \"http\" and PagePort == 80), \"\", strcat(\":\", PagePort)), \"/\", tostring(PageParts.Path))\n| where Page == tostring(PageSelection[6])\n| summarize P75 = percentile(Value, 75), Observations = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), Poor = countif(Rating == \"poor\") by Time=bin(timestamp, BinSize));\nlet First = Bins | top 1 by Time asc | project FirstTime=Time, FirstP75=P75, FirstCount=Observations;\nlet Last = Bins | top 1 by Time desc | project LastTime=Time, LastP75=P75, LastCount=Observations;\nFirst | extend Key=1 | join kind=inner (Last | extend Key=1) on Key\n| extend FirstDisplay=round(FirstP75, 3), LastDisplay=round(LastP75, 3), DeltaPercent=iff(FirstP75 > 0, round(100.0 * (LastP75 - FirstP75) / FirstP75, 1), real(null))\n| extend Change=case(FirstTime == LastTime, \"One time bin\", FirstP75 == LastP75, \"Unchanged\", FirstDisplay == LastDisplay and (isnull(DeltaPercent) or DeltaPercent == 0), \"No visible change\", LastP75 < FirstP75, \"Improved\", \"Degraded\"), Unit=iff('{SelectedVital}' == 'cls', \" score\", \" ms\")\n| project Page=tostring(PageSelection[6]), CohortLabel=strcat(tostring(PageSelection[3]), \" · \", tostring(PageSelection[4]), \" · \", tostring(PageSelection[5])), Change, Comparison=strcat(FirstDisplay, \" → \", LastDisplay, Unit, iff(FirstTime != LastTime and isnotnull(DeltaPercent), strcat(\" (\", DeltaPercent, \"%)\"), \"\")), Detail=strcat(\"First vs latest observed UTC bin: \", format_datetime(FirstTime, 'yyyy-MM-dd HH:mm'), \" → \", format_datetime(LastTime, 'yyyy-MM-dd HH:mm'), \". n=\", FirstCount, \" / \", LastCount, iff(FirstCount < 100 or LastCount < 100, \" · low sample\", \"\"))",
+                    "size": 3,
+                    "queryType": 0,
+                    "resourceType": "microsoft.insights/components",
+                    "title": "Selected page · change at a glance",
+                    "visualization": "tiles",
+                    "noDataMessage": "Select a page in the current group to see its history.",
+                    "tileSettings": {
+                      "titleContent": { "columnMatch": "Page", "formatter": 1 },
+                      "subtitleContent": { "columnMatch": "CohortLabel", "formatter": 1 },
+                      "leftContent": {
+                        "columnMatch": "Change",
+                        "formatter": 18,
+                        "formatOptions": {
+                          "thresholdsOptions": "colors",
+                          "thresholdsGrid": [
+                            {
+                              "operator": "==",
+                              "thresholdValue": "Improved",
+                              "representation": "green",
+                              "text": "{0}{1}"
+                            },
+                            {
+                              "operator": "==",
+                              "thresholdValue": "Degraded",
+                              "representation": "red",
+                              "text": "{0}{1}"
+                            }
+                          ]
+                        },
+                        "tooltipFormat": {
+                          "tooltip": "First vs latest observed bin; descriptive, not a significance test."
+                        }
+                      },
+                      "rightContent": { "columnMatch": "Comparison", "formatter": 1 },
+                      "secondaryContent": { "columnMatch": "Detail", "formatter": 1 },
+                      "showBorder": true,
+                      "size": "full"
+                    },
+                    "timeContextFromParameter": "TimeRange"
+                  }
+                },
+                {
+                  "type": 3,
+                  "name": "page-performance-history",
+                  "customWidth": "65",
+                  "content": {
+                    "version": "KqlItem/1.0",
+                    "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet PageSelection = parse_json(base64_decode_tostring('{SelectedPage:base64}'));\nlet ActivePage = array_length(Selection) == 6 and array_length(PageSelection) == 7 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}' and tostring(PageSelection[0]) == tostring(Selection[0]) and tostring(PageSelection[1]) == tostring(Selection[1]) and tostring(PageSelection[2]) == tostring(Selection[2]) and tostring(PageSelection[3]) == tostring(Selection[3]) and tostring(PageSelection[4]) == tostring(Selection[4]) and tostring(PageSelection[5]) == tostring(Selection[5]);\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\nlet Bins = materialize(customEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where ActivePage and tostring(cloud_RoleName) == tostring(PageSelection[2]) and Browser == tostring(PageSelection[3]) and Country == tostring(PageSelection[4]) and State == tostring(PageSelection[5])\n| extend EventUrl = tostring(customDimensions[\"url.full\"]), NavigationUrl = tostring(customDimensions[\"browser.web_vital.navigation_url\"])\n| extend PageUrl = case(NavigationUrl startswith \"https://\" or NavigationUrl startswith \"http://\", NavigationUrl, EventUrl startswith \"https://\" or EventUrl startswith \"http://\", EventUrl, \"\")\n| where isnotempty(PageUrl)\n| extend PageParts = parse_url(PageUrl)\n| where isnotempty(tostring(PageParts.Host))\n| extend PageScheme = tolower(tostring(PageParts.Scheme)), PageHost = tolower(tostring(PageParts.Host)), PagePort = toint(PageParts.Port)\n| extend PageHost = iff(PageHost contains \":\" and not(PageHost startswith \"[\"), strcat(\"[\", PageHost, \"]\"), PageHost)\n| extend Page = strcat(PageScheme, \"://\", PageHost, iff(isnull(PagePort) or (PageScheme == \"https\" and PagePort == 443) or (PageScheme == \"http\" and PagePort == 80), \"\", strcat(\":\", PagePort)), \"/\", tostring(PageParts.Path))\n| where Page == tostring(PageSelection[6])\n| summarize P75 = percentile(Value, 75), Observations = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), Poor = countif(Rating == \"poor\") by Time=bin(timestamp, BinSize));\nBins | project Time, P75, GoodLimit=GoodLimit, PoorLimit=PoorLimit | order by Time asc",
+                    "size": 0,
+                    "queryType": 0,
+                    "resourceType": "microsoft.insights/components",
+                    "title": "Selected page · p75 history · {SelectedVital:label}",
+                    "visualization": "timechart",
+                    "noDataMessage": "No observations for the selected page in this range.",
+                    "chartSettings": {
+                      "xAxis": "Time",
+                      "yAxis": ["P75", "GoodLimit", "PoorLimit"],
+                      "xSettings": { "label": "Event time (UTC)" },
+                      "ySettings": { "min": 0, "label": "p75 · lower is better" },
+                      "seriesLabelSettings": [
+                        { "seriesName": "P75", "label": "Page p75", "color": "blue" },
+                        {
+                          "seriesName": "GoodLimit",
+                          "label": "Good limit",
+                          "color": "greenDarkDark"
+                        },
+                        { "seriesName": "PoorLimit", "label": "Poor above", "color": "redDark" }
+                      ],
+                      "showLegend": true,
+                      "showMetrics": false
+                    },
+                    "timeContextFromParameter": "TimeRange"
+                  }
+                },
+                {
+                  "type": 3,
+                  "name": "page-poor-share-history",
+                  "content": {
+                    "version": "KqlItem/1.0",
+                    "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet PageSelection = parse_json(base64_decode_tostring('{SelectedPage:base64}'));\nlet ActivePage = array_length(Selection) == 6 and array_length(PageSelection) == 7 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}' and tostring(PageSelection[0]) == tostring(Selection[0]) and tostring(PageSelection[1]) == tostring(Selection[1]) and tostring(PageSelection[2]) == tostring(Selection[2]) and tostring(PageSelection[3]) == tostring(Selection[3]) and tostring(PageSelection[4]) == tostring(Selection[4]) and tostring(PageSelection[5]) == tostring(Selection[5]);\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, 800.0);\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, 1800.0);\nlet Bins = materialize(customEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where ActivePage and tostring(cloud_RoleName) == tostring(PageSelection[2]) and Browser == tostring(PageSelection[3]) and Country == tostring(PageSelection[4]) and State == tostring(PageSelection[5])\n| extend EventUrl = tostring(customDimensions[\"url.full\"]), NavigationUrl = tostring(customDimensions[\"browser.web_vital.navigation_url\"])\n| extend PageUrl = case(NavigationUrl startswith \"https://\" or NavigationUrl startswith \"http://\", NavigationUrl, EventUrl startswith \"https://\" or EventUrl startswith \"http://\", EventUrl, \"\")\n| where isnotempty(PageUrl)\n| extend PageParts = parse_url(PageUrl)\n| where isnotempty(tostring(PageParts.Host))\n| extend PageScheme = tolower(tostring(PageParts.Scheme)), PageHost = tolower(tostring(PageParts.Host)), PagePort = toint(PageParts.Port)\n| extend PageHost = iff(PageHost contains \":\" and not(PageHost startswith \"[\"), strcat(\"[\", PageHost, \"]\"), PageHost)\n| extend Page = strcat(PageScheme, \"://\", PageHost, iff(isnull(PagePort) or (PageScheme == \"https\" and PagePort == 443) or (PageScheme == \"http\" and PagePort == 80), \"\", strcat(\":\", PagePort)), \"/\", tostring(PageParts.Path))\n| where Page == tostring(PageSelection[6])\n| summarize P75 = percentile(Value, 75), Observations = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), Poor = countif(Rating == \"poor\") by Time=bin(timestamp, BinSize));\nBins | where Rated > 0 | project Time, PoorPercent=round(100.0 * Poor / Rated, 1) | order by Time asc",
+                    "size": 1,
+                    "queryType": 0,
+                    "resourceType": "microsoft.insights/components",
+                    "title": "Selected page · poor share",
+                    "visualization": "barchart",
+                    "noDataMessage": "No rated observations for the selected page in this range.",
+                    "chartSettings": {
+                      "xAxis": "Time",
+                      "yAxis": ["PoorPercent"],
+                      "xSettings": { "label": "Event time (UTC)" },
+                      "ySettings": {
+                        "label": "Poor observations (%) — lower is better",
+                        "min": 0,
+                        "max": 100
+                      },
+                      "seriesLabelSettings": [
+                        { "seriesName": "PoorPercent", "label": "Poor share", "color": "redDark" }
+                      ],
+                      "showMetrics": false,
+                      "showLegend": false
+                    },
+                    "timeContextFromParameter": "TimeRange"
+                  },
+                  "customWidth": "35"
+                }
+              ]
+            }
+          }
+        ],
+        "exportParameters": true
+      }
+    },
+    {
+      "type": 3,
+      "name": "poor-share-heading",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet ScopeLabel = iff(Active, strcat(tostring(Selection[3]), \" · \", tostring(Selection[4]), \" · \", tostring(Selection[5]), \" · \", tostring(Selection[2])), \"All browser / region groups\");\nprint Scope=ScopeLabel",
+        "size": 3,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "3 · Poor share",
+        "visualization": "tiles",
+        "tileSettings": {
+          "titleContent": { "columnMatch": "Scope", "formatter": 1 },
+          "showBorder": false,
+          "size": "full"
+        },
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 11,
+      "name": "poor-share-tip",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "poor-share"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "poor-share",
+            "linkLabel": "What is poor share?",
+            "postText": "Poor ÷ rated observations.",
+            "style": "link",
+            "icon": "Info",
+            "id": "8ee1c678-80e6-4977-87df-b8e800a5d44c"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "poor-share-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "poor-share"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "poor-share-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "0149fad6-29d0-42b0-895e-be2577ecc70d"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "poor-share-guide",
+            "content": {
+              "json": "**Poor share = poor ÷ recognized ratings.** Lower is better.\n\nUse volume and rating coverage to interpret gaps or 0%. Without a group selection for the current vital and data scope, this section shows all groups."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "poor-share-timeline",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| summarize Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), Poor = countif(Rating == \"poor\") by Time = bin(timestamp, BinSize)\n| where Rated > 0\n| project Time, PoorPercent = round(100.0 * Poor / Rated, 1)\n| order by Time asc",
+        "size": 1,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Poor share over time — {SelectedVital:label}",
+        "visualization": "barchart",
+        "noDataMessage": "No recognized ratings in this cohort and time range. Missing data is not zero poor share.",
+        "chartSettings": {
+          "xAxis": "Time",
+          "yAxis": ["PoorPercent"],
+          "xSettings": { "label": "Event time (UTC)" },
+          "ySettings": { "label": "Poor observations (%) — lower is better", "min": 0, "max": 100 },
+          "seriesLabelSettings": [
+            { "seriesName": "PoorPercent", "label": "Poor share", "color": "redDark" }
+          ],
+          "showMetrics": false,
+          "showLegend": false
+        },
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 3,
+      "name": "ratings-heading",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet ScopeLabel = iff(Active, strcat(tostring(Selection[3]), \" · \", tostring(Selection[4]), \" · \", tostring(Selection[5]), \" · \", tostring(Selection[2])), \"All browser / region groups\");\nprint Scope=ScopeLabel",
+        "size": 3,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "4 · Ratings",
+        "visualization": "tiles",
+        "tileSettings": {
+          "titleContent": { "columnMatch": "Scope", "formatter": 1 },
+          "showBorder": false,
+          "size": "full"
+        },
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 11,
+      "name": "ratings-help-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "ratings"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "ratings",
+            "linkLabel": "What is rating coverage?",
+            "postText": "Rated ÷ valid observations.",
+            "style": "link",
+            "icon": "Info",
+            "id": "4e025a1f-a487-4083-9147-12a82da8104b"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "ratings-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "ratings"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "ratings-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "a24710e0-ec64-4e7e-90a5-7056cac04202"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "ratings-guide",
+            "content": {
+              "json": "**Breakdown:** counts and shares of all valid observations, including missing or unrecognized ratings.\n\n**Coverage:** rated ÷ valid observations. The coverage card reports rating shares among recognized ratings only. Missing ratings do not mean good performance."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "selected-rating-breakdown",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| summarize Valid = count(), Good = countif(Rating == \"good\"), NeedsImprovement = countif(Rating == \"needs-improvement\"), Poor = countif(Rating == \"poor\") by Vital\n| extend Counts = pack_array(Good, NeedsImprovement, Poor, Valid - Good - NeedsImprovement - Poor), Labels = pack_array(\"Good\", \"Needs improvement\", \"Poor\", \"Missing or unrecognized\")\n| mv-expand with_itemindex=RatingOrder Counts to typeof(long), Labels to typeof(string)\n| order by RatingOrder asc\n| project Rating = Labels, Observations = Counts, [\"% of valid\"] = round(100.0 * Counts / Valid, 1)",
+        "size": 1,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Observation counts by rating — {SelectedVital:label}",
+        "visualization": "table",
+        "noDataMessage": "No valid observations for the selected experience and time range.",
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 3,
+      "name": "rating-summary",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| summarize Valid = count(), Rated = countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), Good = countif(Rating == \"good\"), NeedsImprovement = countif(Rating == \"needs-improvement\"), Poor = countif(Rating == \"poor\") by Vital\n| project Heading = strcat(tostring(round(100.0 * Rated / Valid, 1)), \"% rating coverage\"),\n    Counts = strcat(tostring(Rated), \" rated of \", tostring(Valid), \" valid · \", tostring(Valid - Rated), \" missing or unrecognized\"),\n    Shares = iff(Rated == 0, \"No recognized ratings\", strcat(tostring(round(100.0 * Good / Rated, 1)), \"% good · \", tostring(round(100.0 * NeedsImprovement / Rated, 1)), \"% needs improvement · \", tostring(round(100.0 * Poor / Rated, 1)), \"% poor (of rated)\")),\n    Note = iff(Rated < 100, \"Low rated sample (< 100)\", \"\")",
+        "size": 4,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Rating shares and coverage — {SelectedVital:label}",
+        "visualization": "tiles",
+        "noDataMessage": "No valid observations for the selected experience and time range.",
+        "timeContextFromParameter": "TimeRange",
+        "tileSettings": {
+          "titleContent": { "columnMatch": "Heading", "formatter": 1 },
+          "subtitleContent": { "columnMatch": "Counts", "formatter": 1 },
+          "leftContent": { "columnMatch": "Shares", "formatter": 1 },
+          "secondaryContent": { "columnMatch": "Note", "formatter": 1 },
+          "showBorder": true,
+          "size": "full"
+        }
+      }
+    },
+    {
+      "type": 1,
+      "name": "threshold-guide",
+      "content": {
+        "json": "## 5 · Is performance getting better or worse?\nLatest observed p75, change across the selected range, and data coverage. Counts are observations, not users."
+      }
+    },
+    {
+      "type": 3,
+      "name": "performance-takeaway",
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\nlet RangeStart = todatetime('{TimeRange:startISO}');\nlet RangeEnd = todatetime('{TimeRange:endISO}');\nlet Midpoint = RangeStart + (RangeEnd - RangeStart) / 2;\nlet FreshnessWindow = min_of(BinSize * 2, (RangeEnd - RangeStart) / 4);\nlet SelectedRows = customEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), Rating = tostring(customDimensions[\"browser.web_vital.rating\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| where timestamp >= RangeStart and timestamp < RangeEnd\n| project timestamp, Value, Rating;\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, '{SelectedVital}' == 'ttfb', 800.0, real(null));\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, '{SelectedVital}' == 'ttfb', 1800.0, real(null));\n\nlet Aggregates = materialize(SelectedRows\n| mv-expand Grain=dynamic([\"bin\", \"half\"]) to typeof(string)\n| extend Bucket = iff(Grain == \"bin\", bin(timestamp, BinSize), iff(timestamp < Midpoint, RangeStart, Midpoint))\n| summarize P75=percentile(Value, 75), N=count(), RatedN=countif(Rating in (\"good\", \"needs-improvement\", \"poor\")), LastAt=max(timestamp) by Grain, Bucket);\nlet Latest = Aggregates | where Grain == \"bin\" | top 1 by Bucket desc | project LatestP75=P75, LatestN=N, LatestAt=LastAt;\nlet Halves = Aggregates | where Grain == \"half\"\n| summarize EarlierP75=maxif(P75, Bucket == RangeStart), EarlierN=sumif(N, Bucket == RangeStart), LaterP75=maxif(P75, Bucket == Midpoint), LaterN=sumif(N, Bucket == Midpoint);\nlet Totals = Aggregates | where Grain == \"bin\" | summarize Total=sum(N), Rated=sum(RatedN), LastEventAt=max(LastAt);\nlet ScopeLabel = iff(Active, strcat(tostring(Selection[3]), \" · \", tostring(Selection[4]), \" · \", tostring(Selection[5]), \" · \", tostring(Selection[2])), \"All browser / region groups\");\nlet Unit = iff('{SelectedVital}' == 'cls', \" score\", \" ms\");\nlet Digits = iff('{SelectedVital}' == 'cls', 4, 1);\nTotals | extend Key=1\n| join kind=leftouter (Latest | extend Key=1) on Key\n| join kind=leftouter (Halves | extend Key=1) on Key\n| extend Band=case(Total == 0, \"No data\", LatestP75 <= GoodLimit, \"Good\", LatestP75 <= PoorLimit, \"Needs improvement\", \"Poor\"), HaveComparison=EarlierN > 0 and LaterN > 0, Stale=RangeEnd - LatestAt > FreshnessWindow\n| extend DeltaPercent=iff(EarlierP75 > 0, 100.0 * (LaterP75 - EarlierP75) / EarlierP75, real(null)), LatestStatus=case(Total == 0, \"No data\", Stale, \"No recent event timestamps\", LatestN < 100, \"Low sample\", Band)\n| extend Change=case(not(HaveComparison), \"Not enough data\", EarlierN < 100 or LaterN < 100, \"Low sample\", round(LaterP75, Digits) == round(EarlierP75, Digits), \"No visible change\", isnotnull(DeltaPercent) and round(DeltaPercent, 1) == 0, \"No visible change\", LaterP75 > EarlierP75, \"Higher p75\", \"Lower p75\")\n| extend Comparison=iff(HaveComparison, strcat(round(EarlierP75, Digits), \" → \", round(LaterP75, Digits), Unit, iff(isnotnull(DeltaPercent), strcat(\" (\", iff(DeltaPercent > 0, \"+\", \"\"), round(DeltaPercent, 1), \"%)\"), \"\")), case(Total == 0, \"No valid observations in this range\", EarlierN == 0, \"No observations in the earlier half\", \"No observations in the later half\"))\n| extend LatestDetail=iff(Total == 0, \"No recent performance claim\", strcat(\"Latest event time: \", format_datetime(LatestAt, 'yyyy-MM-dd HH:mm'), \" UTC · n=\", LatestN, iff(Stale, \" · no events with timestamps near range end\", \"\"), iff(LatestN < 100, \" · low sample\", \"\")))\n| extend ComparisonDetail=strcat(\"Earlier half vs later half · n=\", EarlierN, \" / \", LaterN, iff(HaveComparison and (EarlierN < 100 or LaterN < 100), \" · low sample\", \"\"), iff(HaveComparison, \" · observed comparison; traffic mix can differ\", \" · change unavailable\"))\n| extend Coverage=iff(Total == 0, \"No rating coverage\", strcat(round(100.0 * Rated / Total, 1), \"% rating coverage · \", Rated, \"/\", Total, \" rated\")), Evidence=case(Total == 0, \"No observations\", Total < 100, \"Low sample\", \"Observed data\")\n| extend Cards=pack_array(\n    bag_pack(\"Order\", 1, \"Title\", \"Latest observed p75\", \"Value\", iff(Total == 0, \"No data\", strcat(round(LatestP75, Digits), Unit, \" · \", Band, \" band\")), \"Status\", LatestStatus, \"Detail\", LatestDetail),\n    bag_pack(\"Order\", 2, \"Title\", \"Better or worse?\", \"Value\", Comparison, \"Status\", Change, \"Detail\", ComparisonDetail),\n    bag_pack(\"Order\", 3, \"Title\", \"Data available\", \"Value\", strcat(Total, \" observations\"), \"Status\", Evidence, \"Detail\", strcat(Coverage, iff(Total > 0, strcat(\" · last event time: \", format_datetime(LastEventAt, 'yyyy-MM-dd HH:mm'), \" UTC\"), \"\"))))\n| mv-expand Card=Cards\n| project Order=toint(Card.Order), Title=tostring(Card.Title), Value=tostring(Card.Value), Status=tostring(Card.Status), Detail=tostring(Card.Detail), Scope=ScopeLabel\n| order by Order asc",
+        "size": 3,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "title": "Performance takeaway · {SelectedVital:label}",
+        "visualization": "tiles",
+        "noDataMessage": "No observations in this range.",
+        "tileSettings": {
+          "titleContent": { "columnMatch": "Title", "formatter": 1 },
+          "subtitleContent": { "columnMatch": "Scope", "formatter": 1 },
+          "leftContent": {
+            "columnMatch": "Status",
+            "formatter": 18,
+            "formatOptions": {
+              "thresholdsOptions": "colors",
+              "thresholdsGrid": [
+                {
+                  "operator": "==",
+                  "thresholdValue": "Poor",
+                  "representation": "red",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Needs improvement",
+                  "representation": "orange",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Good",
+                  "representation": "green",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Higher p75",
+                  "representation": "orange",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Lower p75",
+                  "representation": "blue",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "No visible change",
+                  "representation": "gray",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "No recent event timestamps",
+                  "representation": "gray",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Not enough data",
+                  "representation": "gray",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "No data",
+                  "representation": "gray",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Low sample",
+                  "representation": "orange",
+                  "text": "{0}{1}"
+                },
+                {
+                  "operator": "==",
+                  "thresholdValue": "Observed data",
+                  "representation": "blue",
+                  "text": "{0}{1}"
+                }
+              ]
+            }
+          },
+          "rightContent": { "columnMatch": "Value", "formatter": 1 },
+          "secondaryContent": { "columnMatch": "Detail", "formatter": 1 },
+          "sortCriteriaField": "Order",
+          "sortOrderField": 1,
+          "showBorder": true,
+          "size": "full"
+        },
+        "timeContextFromParameter": "TimeRange"
+      }
+    },
+    {
+      "type": 11,
+      "name": "trend-details-show",
+      "conditionalVisibility": {
+        "parameterName": "ShowTrendDetails",
+        "comparison": "isEqualTo",
+        "value": "false"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "1bf22621-3d26-4850-a3a4-13dd19108a4c",
+            "cellValue": "ShowTrendDetails",
+            "linkTarget": "parameter",
+            "subTarget": "true",
+            "linkLabel": "Show trend details",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "trend-details-hide",
+      "conditionalVisibility": {
+        "parameterName": "ShowTrendDetails",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "id": "68dd49ba-63fe-48dd-a17e-ebb490231145",
+            "cellValue": "ShowTrendDetails",
+            "linkTarget": "parameter",
+            "subTarget": "false",
+            "linkLabel": "Hide trend details",
+            "style": "link"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "supporting-trend-details",
+      "conditionalVisibility": {
+        "parameterName": "ShowTrendDetails",
+        "comparison": "isEqualTo",
+        "value": "true"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "lazy",
+        "items": [
+          {
+            "type": 3,
+            "name": "performance-by-time",
+            "customWidth": "65",
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\nlet GoodLimit = case('{SelectedVital}' == 'lcp', 2500.0, '{SelectedVital}' == 'inp', 200.0, '{SelectedVital}' == 'cls', 0.1, '{SelectedVital}' == 'fcp', 1800.0, '{SelectedVital}' == 'ttfb', 800.0, real(null));\nlet PoorLimit = case('{SelectedVital}' == 'lcp', 4000.0, '{SelectedVital}' == 'inp', 500.0, '{SelectedVital}' == 'cls', 0.25, '{SelectedVital}' == 'fcp', 3000.0, '{SelectedVital}' == 'ttfb', 1800.0, real(null));\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| make-series P75=percentile(Value, 75) default=double(null) on timestamp from bin(todatetime('{TimeRange:startISO}'), BinSize) to todatetime('{TimeRange:endISO}') step BinSize\n| mv-expand Time=timestamp to typeof(datetime), P75 to typeof(real)\n| project Time, P75, GoodLimit=GoodLimit, PoorLimit=PoorLimit\n| order by Time asc",
+              "size": 0,
+              "queryType": 0,
+              "resourceType": "microsoft.insights/components",
+              "title": "Performance vs targets · {SelectedVital:label}",
+              "visualization": "timechart",
+              "noDataMessage": "No valid observations for this experience in the selected time range.",
+              "chartSettings": {
+                "xAxis": "Time",
+                "yAxis": ["P75", "GoodLimit", "PoorLimit"],
+                "xSettings": { "label": "Event time (UTC)" },
+                "ySettings": { "min": 0, "label": "p75 · lower is better" },
+                "seriesLabelSettings": [
+                  { "seriesName": "P75", "label": "p75", "color": "blue" },
+                  { "seriesName": "GoodLimit", "label": "Good limit", "color": "greenDarkDark" },
+                  { "seriesName": "PoorLimit", "label": "Poor above", "color": "redDark" }
+                ],
+                "showLegend": true,
+                "showMetrics": false
+              },
+              "timeContextFromParameter": "TimeRange"
+            }
+          },
+          {
+            "type": 3,
+            "name": "measurement-volume",
+            "customWidth": "35",
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let Selection = parse_json(base64_decode_tostring('{SelectedCohort:base64}'));\nlet Active = array_length(Selection) == 6 and tostring(Selection[0]) == '{SelectedVital}' and tostring(Selection[1]) == '{DataScope}';\nlet BinSize = case('{TimeBin}' == '1h', 1h, '{TimeBin}' == '7d', 7d, 1d);\ncustomEvents\n| where name == \"browser.web_vital\"\n| where '{DataScope}' == \"all\" or tolower(tostring(customDimensions[\"sample.synthetic\"])) != \"true\"\n| extend Vital = tolower(tostring(customDimensions[\"browser.web_vital.name\"])), Value = todouble(customMeasurements[\"browser.web_vital.value\"]), ObservationId = tostring(customDimensions[\"browser.web_vital.id\"])\n| where Vital == '{SelectedVital}' and Value >= 0 and isnotempty(ObservationId)\n| summarize arg_max(timestamp, *) by cloud_RoleName, session_Id, Vital, ObservationId\n| extend SimulatedCohort = tolower(tostring(customDimensions[\"sample.synthetic\"])) == \"true\" and tolower(tostring(customDimensions[\"sample.cohort_simulated\"])) == \"true\" and isnotempty(tostring(customDimensions[\"sample.browser\"])) and isnotempty(tostring(customDimensions[\"sample.country\"])) and isnotempty(tostring(customDimensions[\"sample.state\"]))\n| extend Browser = iff(SimulatedCohort, strcat(tostring(customDimensions[\"sample.browser\"]), \" (simulated)\"), tostring(client_Browser)), Country = iff(SimulatedCohort, tostring(customDimensions[\"sample.country\"]), tostring(client_CountryOrRegion)), State = iff(SimulatedCohort, tostring(customDimensions[\"sample.state\"]), tostring(client_StateOrProvince))\n| where not(Active) or (tostring(cloud_RoleName) == tostring(Selection[2]) and Browser == tostring(Selection[3]) and Country == tostring(Selection[4]) and State == tostring(Selection[5]))\n| summarize Observations = count() by Time = bin(timestamp, BinSize)\n| order by Time asc",
+              "size": 0,
+              "queryType": 0,
+              "resourceType": "microsoft.insights/components",
+              "title": "Supporting data · observations per time bin",
+              "visualization": "barchart",
+              "noDataMessage": "No valid observations in the selected time range.",
+              "chartSettings": {
+                "xAxis": "Time",
+                "yAxis": ["Observations"],
+                "xSettings": { "label": "Event time (UTC)" },
+                "ySettings": { "label": "Observed measurements", "min": 0 },
+                "seriesLabelSettings": [
+                  { "seriesName": "Observations", "label": "Observations", "color": "gray" }
+                ],
+                "showMetrics": false,
+                "showLegend": false
+              },
+              "timeContextFromParameter": "TimeRange"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "time-help-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "time"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "time",
+            "linkLabel": "How to read history",
+            "postText": "Compare earlier vs later p75. Lower is better.",
+            "style": "link",
+            "icon": "Info",
+            "id": "3c341467-2034-45b0-93c0-a24b31155999"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "time-help",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "time"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "time-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "d35504f1-2f3d-4f54-a60c-bda5c5f35f25"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "time-guide",
+            "content": {
+              "json": "**Latest:** p75 in the latest event-time bin, not necessarily now. Freshness uses the event timestamp, not ingestion time.\n\n**Change:** p75 of observations in each equal half of the selected range. Missing either half means no comparison; small samples and traffic mix can change the result.\n\n**Data:** rating coverage and observation counts, not statistical confidence."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 11,
+      "name": "interpretation-limits-open",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isNotEqualTo",
+        "value": "data"
+      },
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "toolbar",
+        "links": [
+          {
+            "cellValue": "HelpTopic",
+            "linkTarget": "parameter",
+            "subTarget": "data",
+            "linkLabel": "Data notes",
+            "postText": "Counting, coverage, and interpretation limits.",
+            "style": "link",
+            "icon": "Info",
+            "id": "f63dded2-d4cc-402b-814f-9dd9eaa8ab48"
+          }
+        ]
+      }
+    },
+    {
+      "type": 12,
+      "name": "interpretation-limits",
+      "conditionalVisibility": {
+        "parameterName": "HelpTopic",
+        "comparison": "isEqualTo",
+        "value": "data"
+      },
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "loadType": "always",
+        "items": [
+          {
+            "type": 11,
+            "name": "data-help-close",
+            "content": {
+              "version": "LinkItem/1.0",
+              "style": "toolbar",
+              "links": [
+                {
+                  "cellValue": "HelpTopic",
+                  "linkTarget": "parameter",
+                  "subTarget": "none",
+                  "linkLabel": "Hide help",
+                  "style": "link",
+                  "id": "2d98d082-bd29-488e-9559-840dd04c4ff7"
+                }
+              ]
+            }
+          },
+          {
+            "type": 1,
+            "name": "data-guide",
+            "content": {
+              "json": "- Counts are observations, not users; latest report per app/session/metric/ID wins.\n- Missing IDs, invalid values, and missing ratings affect coverage.\n- Fewer than 100 observations is a low-sample caution, not a confidence test.\n- Sampling and traffic mix affect comparisons; INP requires interactions.\n- Page associations do not prove root cause. Paths can contain identifiers."
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "layout": { "type": "flow" },
+  "$schema": "https://raw.githubusercontent.com/microsoft/Application-Insights-Workbooks/master/schema/workbook.json"
+}

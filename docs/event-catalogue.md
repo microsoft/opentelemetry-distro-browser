@@ -424,16 +424,50 @@ Page visits map to a separate `MetricData` envelope named `PageVisitTime`, with 
 and maximum all equal `browser.page_visit.duration` in milliseconds, with count `1`. This does not
 change the `PageViewData` duration or initialize an OpenTelemetry Metrics provider.
 
-For example, to inspect Web Vitals from the Application Insights Logs view:
+### View Web Vitals in Application Insights
+
+Enable `webVitals: { enabled: true }` in `getInstrumentations()` and configure the Azure Monitor
+exporter. For an editable dashboard, ask the
+[browser onboarding skill](../.github/skills/onboard-opentelemetry-browser/SKILL.md#create-a-browser-web-vitals-workbook)
+to create a Browser Web Vitals workbook from the [template](browser-web-vitals.workbook.json) on
+your Application Insights resource. Each vital tile briefly explains what it measures. Select a browser
+and region group to drill down to pages, and use the rating breakdown to see the number of
+observations in each rating, including missing ratings. The workbook excludes tagged demo data
+by default; use **Data scope** to include it when testing with sample telemetry.
+
+Use final-only Web Vitals reporting for the workbook (leave `reportAllChanges` off). Interim
+reports for the same observation can share a timestamp, so the workbook cannot reliably identify
+the final value or rating when interim reports are present.
+
+Page drill-down uses an HTTP(S) URL already present on the Web Vitals event:
+`browser.web_vital.navigation_url` or `url.full`. Published `0.1.0-beta.2` does not attach a page
+URL by default. Observations without a URL still count in the overall and group views but do not
+appear in the Pages section. The workbook does not redact stored telemetry.
+
+For a quick check without creating a workbook, open **Logs** on the destination **Application
+Insights** resource and run this query for the selected time range:
 
 ```kusto
 customEvents
-| where timestamp > ago(30m)
-| where name == "browser.web_vital"
-| project timestamp,
-    vital = tostring(customDimensions["browser.web_vital.name"]),
-    value = todouble(customMeasurements["browser.web_vital.value"]),
-    operation_Id
+| where name == 'browser.web_vital'
+| where tolower(tostring(customDimensions['sample.synthetic'])) != 'true'
+| extend Vital = tostring(customDimensions['browser.web_vital.name']),
+         Value = todouble(customMeasurements['browser.web_vital.value'])
+| where isnotempty(Vital) and isnotnull(Value)
+| summarize Samples = count(), P75 = percentile(Value, 75), Latest = max(timestamp) by Vital
+| order by Vital asc
 ```
 
-Use `AppEvents` and workspace column names when querying directly from a Log Analytics workspace.
+`P75` is the 75th percentile of reported values. CLS is unitless; the other values are in
+milliseconds. `Samples` counts events, not visits or unique users. If `reportAllChanges` is enabled,
+the count and percentile can include interim values for the same observation. The query excludes
+the SDK sample's tagged synthetic data; it does not identify untagged synthetic traffic.
+
+No rows mean no matching measurements in the selected scope and time range, not good performance.
+For a new integration, verify Web Vitals is enabled and check the destination and Logs time picker.
+Exercise the page and switch tabs or navigate away: some vitals require interaction or are reported
+when the page is hidden. Use `Samples` and `Latest` to put sparse or stale results in context.
+
+This query uses the Application Insights schema. When querying from a Log Analytics workspace,
+use `AppEvents` and workspace column names. For OTLP or custom exporters, use the
+[Web Vitals log schema](#web-vitals-browserweb_vital) with your destination's query tools.
