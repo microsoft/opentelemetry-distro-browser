@@ -58,7 +58,7 @@ interface StoragePolicy {
 }
 
 interface BatchStore {
-  add(batch: StoredBatch): boolean | Promise<boolean>;
+  add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): boolean | Promise<boolean>;
   replace(id: string, body: string, retryAt?: number): boolean | Promise<boolean>;
   read(): StoredBatch[] | Promise<StoredBatch[]>;
   remove(id: string): boolean | Promise<boolean>;
@@ -114,11 +114,18 @@ export class OfflineStore {
   }
 
   /** Stores an export-ready body. Undefined means disabled or storage failed. */
-  public async add(body: string, criticalCnt = 0, retryAt?: number): Promise<string | undefined> {
+  public async add(
+    body: string,
+    criticalCnt = 0,
+    retryAt?: number,
+    protectedIds?: ReadonlySet<string>,
+  ): Promise<string | undefined> {
     const batch = this.#batch(body, criticalCnt, retryAt);
     if (!batch) return undefined;
     const store = await this.#getPrimary();
-    return store && !this.signal?.aborted && (await this.#attempt(() => store.add(batch)))
+    return store &&
+      !this.signal?.aborted &&
+      (await this.#attempt(() => store.add(batch, protectedIds)))
       ? batch.id
       : undefined;
   }
@@ -173,9 +180,10 @@ export class OfflineStore {
   }
 
   /** Queue metadata, not subject to batch eviction. Callers hold the queue's Web Lock. */
-  public async readCooldown(now: number): Promise<number> {
+  public async readCooldown(now: number): Promise<number | undefined> {
     const deadlines = await this.#acrossStores((store) => store.readCooldown(now));
-    return Math.max(0, ...deadlines.map((deadline) => deadline ?? 0));
+    const readable = deadlines.filter((deadline) => deadline !== undefined);
+    return readable.length ? Math.max(...readable) : undefined;
   }
 
   public async writeCooldown(deadline: number): Promise<boolean> {
@@ -392,7 +400,7 @@ class WebStorageBatchStore implements BatchStore {
       .sort((left, right) => left.createdAt - right.createdAt);
   }
 
-  public add(batch: StoredBatch): boolean {
+  public add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): boolean {
     const singleBatchValue = JSON.stringify({
       lastAccessTime: Date.now(),
       evts: { [batch.id]: batch },
@@ -405,7 +413,11 @@ class WebStorageBatchStore implements BatchStore {
       } catch (error) {
         if (!isQuotaError(error)) throw error;
       }
-      const candidates = evictionCandidates(batches, this.policy, true);
+      const candidates = evictionCandidates(
+        batches.filter(({ id }) => !protectedIds?.has(id)),
+        this.policy,
+        true,
+      );
       if (!candidates.length) return false;
       const ids = new Set(candidates.map((item) => item.id));
       batches = batches.filter((item) => !ids.has(item.id));
@@ -485,7 +497,7 @@ class IndexedDbBatchStore implements BatchStore {
     private readonly signal?: AbortSignal,
   ) {}
 
-  public async add(batch: StoredBatch): Promise<boolean> {
+  public async add(batch: StoredBatch, protectedIds?: ReadonlySet<string>): Promise<boolean> {
     const insert = () =>
       this.#run(false, "readwrite", (store, result) => {
         store.add(batch);
@@ -500,7 +512,9 @@ class IndexedDbBatchStore implements BatchStore {
         const request = store.getAll();
         request.onsuccess = () => {
           const candidates = evictionCandidates(
-            (request.result as unknown[]).filter(isIndexedDbBatch),
+            (request.result as unknown[])
+              .filter(isIndexedDbBatch)
+              .filter(({ id }) => !protectedIds?.has(id)),
             this.policy,
             false,
           );

@@ -94,6 +94,7 @@ class OfflineDelivery implements OfflinePolicy {
   #pending: Promise<void> | undefined;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #retryAt = 0;
+  readonly #adopted = new Set<() => Promise<void>>();
 
   public constructor(
     private readonly destination: OfflineDestination,
@@ -124,10 +125,15 @@ class OfflineDelivery implements OfflinePolicy {
   async #save(body: string, retryAt?: number, backup?: OfflineBackup): Promise<boolean> {
     const saved = await this.#locked(async () => {
       if (retryAt !== undefined) await this.#shareCooldown(retryAt);
+      const prefix = this.#claimPrefix();
+      const { held } = await globalThis.navigator.locks.query();
+      const protectedIds = new Set(
+        held?.flatMap(({ name }) => (name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])),
+      );
       for (const store of [this.#store, ...this.#recovery]) {
         if (this.destination.signal.aborted || backup?.owns() === false) return false;
         const createdAt = Date.now();
-        const id = await store.add(body, 0, retryAt);
+        const id = await store.add(body, 0, retryAt, protectedIds);
         if (id === undefined) continue;
         if (backup && !backup.retire()) {
           // The session copy was already adopted or could not be retired.
@@ -176,25 +182,41 @@ class OfflineDelivery implements OfflinePolicy {
         settle: (remaining: string | undefined) =>
           buffer.settle(id, remaining ?? "", remaining !== undefined),
       };
-    if (id !== undefined) buffer?.begin(id);
-    try {
-      const cooldown = adopted
-        ? await this.#locked(async () => Math.max(await this.#readCooldown(), this.#cooldown), true)
-        : undefined;
-      if (adopted && cooldown === undefined)
-        throw new Error("Azure Monitor could not check the cooldown for an adopted batch.");
-      if (
-        (await this.#send(body, envelopes, false, undefined, backup || undefined, cooldown)) !==
-        undefined
-      )
-        throw new Error("Azure Monitor batch could not be sent or stored.");
-      return { transport: "fetch", statusCode: 200, result: "" };
-    } finally {
-      if (id !== undefined) buffer?.end(id);
+    if (id !== undefined) {
+      buffer?.begin(id);
+      if (adopted) buffer?.preserveOnDispose(id);
     }
+    const attempt = async (): Promise<void> => {
+      try {
+        if (adopted && (this.#stop.signal.aborted || !backup || !backup.owns())) return;
+        const cooldown = adopted ? await this.#locked(() => this.#readCooldown(), true) : 0;
+        if (adopted && cooldown === undefined && !this.#stop.signal.aborted) {
+          this.#adopted.add(attempt);
+          this.#scheduleReplay();
+          return;
+        }
+        if (adopted && this.#stop.signal.aborted) return;
+        if (
+          (await this.#send(body, envelopes, false, undefined, backup || undefined, cooldown)) !==
+          undefined
+        )
+          throw new Error("Azure Monitor batch could not be sent or stored.");
+      } catch (error) {
+        if (adopted && !this.#stop.signal.aborted && backup && backup.owns() && backup.retain()) {
+          this.#adopted.add(attempt);
+          this.#scheduleReplay();
+          return;
+        }
+        throw error;
+      } finally {
+        if (id !== undefined && !this.#adopted.has(attempt)) buffer?.end(id);
+      }
+    };
+    await attempt();
+    return { transport: "fetch", statusCode: 200, result: "" };
   }
 
-  /** One in-flight replay per client; the Web Lock also spans clients and tabs. */
+  /** One in-flight replay per client; batch claims also span clients and tabs. */
   public readonly replay = (): Promise<void> => {
     clearTimeout(this.#retry);
     this.#retry = undefined;
@@ -205,7 +227,12 @@ class OfflineDelivery implements OfflinePolicy {
       this.#scheduleReplay();
       return Promise.resolve();
     }
-    this.#pending = this.#replay().then((complete) => {
+    const adopted = [...this.#adopted];
+    this.#adopted.clear();
+    this.#pending = Promise.all([
+      this.#replay(),
+      Promise.allSettled(adopted.map((attempt) => attempt())),
+    ]).then(([complete]) => {
       this.#pending = undefined;
       if (complete !== true) this.#scheduleReplay(complete);
     });
@@ -217,13 +244,14 @@ class OfflineDelivery implements OfflinePolicy {
     globalThis.removeEventListener("pageshow", this.#onOnline);
     clearTimeout(this.#retry);
     this.#stop.abort();
+    this.#adopted.clear();
     return this.#pending;
   }
 
   async #replay(): Promise<true | number | undefined> {
     const skipped = new Set<string>();
     let repairAt = Infinity;
-    // Let waiting writers run between batches, without allowing eviction during a send.
+    // Hold the queue lock for selection and settlement, not while waiting for transport.
     for (let count = 0; count < 10; count++) {
       const state = await this.#locked(async () => {
         if (this.#stop.signal.aborted) return true;
@@ -242,7 +270,8 @@ class OfflineDelivery implements OfflinePolicy {
             }),
           ),
         ]);
-        const cooldown = (this.#cooldown = Math.max(this.#cooldown, deadline));
+        if (deadline === undefined) return 5_000;
+        const cooldown = deadline;
         const entries = stored
           .flat()
           .filter(({ batch }) => !skipped.has(batch.id))
@@ -299,58 +328,105 @@ class OfflineDelivery implements OfflinePolicy {
           pending === undefined && !expired
             ? decode(batch.body, this.destination.instrumentationKey)
             : undefined;
-        let retryAt: number | undefined;
-        const outstanding = envelopes
-          ? await this.#send(batch.body, envelopes, true, (deadline) => {
-              retryAt = deadline;
-            })
-          : undefined;
-        if (retryAt !== undefined) await this.#shareCooldown(retryAt, cooldown);
-        const update =
-          outstanding === undefined
-            ? expired
+        const settle = async (update: PendingUpdate | null, settled?: boolean): Promise<void> => {
+          if (settled === undefined) {
+            settled = update
+              ? (await store.replace(batch.id, update.body, update.retryAt)) ||
+                (pending === undefined &&
+                  (await store.replace(batch.id, update.body, update.retryAt)))
+              : await store.remove(batch.id);
+          }
+          if (settled) forgetSettlement(key);
+          else {
+            const nextRepair = rememberSettlement(key, update, batch.createdAt + this.#lifetime);
+            skipped.add(batch.id);
+            repairAt = Math.min(repairAt, nextRepair);
+            if (update && pending === undefined)
+              diag.warn(
+                "Azure Monitor offline replay could not update a partially accepted batch.",
+              );
+          }
+        };
+        const claim = await this.#claim(key, async () => {
+          if (!envelopes) return settle(expired ? null : (pending ?? null));
+          let retryAt: number | undefined;
+          const outstanding = await this.#send(batch.body, envelopes, true, (retryDeadline) => {
+            if (retryDeadline > Math.max(retryAt ?? 0, Date.now()))
+              void this.#locked(() => this.#shareCooldown(retryDeadline), true);
+            retryAt = retryDeadline;
+          });
+          const update =
+            outstanding === undefined
               ? null
-              : (pending ?? null)
-            : {
-                original: batch,
-                body: outstanding,
-                retryAt: Math.max(Date.now() + 5_000, retryAt ?? Date.now() + 60_000),
-              };
-        const settled = update
-          ? (await store.replace(batch.id, update.body, update.retryAt)) ||
-            (pending === undefined && (await store.replace(batch.id, update.body, update.retryAt)))
-          : await store.remove(batch.id);
-        if (settled) forgetSettlement(key);
-        else {
-          const nextRepair = rememberSettlement(key, update, batch.createdAt + this.#lifetime);
+              : {
+                  original: batch,
+                  body: outstanding,
+                  retryAt: Math.max(Date.now() + 5_000, retryAt ?? Date.now() + 60_000),
+                };
+          const settled = await this.#locked(async () => {
+            if (retryAt !== undefined) await this.#shareCooldown(retryAt);
+            await settle(update);
+            return true;
+          }, true);
+          if (!settled) await settle(update, false);
+        });
+        if (claim && !envelopes) await claim.done;
+        if (!claim) {
           skipped.add(batch.id);
-          repairAt = Math.min(repairAt, nextRepair);
-          if (update && pending === undefined)
-            diag.warn("Azure Monitor offline replay could not update a partially accepted batch.");
+          repairAt = Math.min(repairAt, now + 5_000);
         }
-        return "next";
+        return claim && envelopes ? claim : "next";
       });
+      if (typeof state === "object") {
+        await state.done;
+        continue;
+      }
       if (state !== "next") return state;
     }
     return 5_000;
   }
 
   #settlementKey(id: string): string {
-    return JSON.stringify([this.#lockName, id]);
+    return this.#claimPrefix() + id;
   }
 
-  async #readCooldown(now = Date.now()): Promise<number> {
+  #claimPrefix(): string {
+    return `${this.#lockName}|batch|`;
+  }
+
+  #claim(
+    key: string,
+    operation: () => Promise<void>,
+  ): Promise<{ done: Promise<void> } | undefined> {
+    const locks = globalThis.navigator.locks;
+    return new Promise((resolve) => {
+      const done = locks
+        .request(key, { ifAvailable: true }, async (lock) => {
+          if (!lock) return resolve(undefined);
+          resolve({ done });
+          await operation();
+        })
+        .then(
+          () => {},
+          () => resolve(undefined),
+        );
+    });
+  }
+
+  async #readCooldown(now = Date.now()): Promise<number | undefined> {
     const deadlines = await Promise.all(
       [this.#store, ...this.#recovery].map((store) => store.readCooldown(now)),
     );
-    return Math.max(...deadlines);
+    const readable = deadlines.filter((deadline) => deadline !== undefined);
+    if (readable.length) return (this.#cooldown = Math.max(this.#cooldown, ...readable));
+    return undefined;
   }
 
   async #shareCooldown(deadline: number, current?: number): Promise<void> {
     const now = Date.now();
     if (deadline <= now) return;
     const stores = [this.#store, ...this.#recovery];
-    current ??= await this.#readCooldown(now);
+    current ??= (await this.#readCooldown(now)) ?? this.#cooldown;
     this.#cooldown = Math.max(this.#cooldown, current, deadline);
     if (deadline >= current) {
       const written = await Promise.all(stores.map((store) => store.writeCooldown(this.#cooldown)));

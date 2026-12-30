@@ -161,6 +161,7 @@ describe("Azure Monitor offline delivery", () => {
     key = TEST_INSTRUMENTATION_KEY,
     providers: readonly (1 | 2 | 3)[] = [StorageProviders.LocalStorage],
     transport?: SendPOSTFunction,
+    maxStorageSizeInBytes?: number,
   ) {
     const options: AzureMonitorOptions = {
       connectionString: connectionString(key),
@@ -171,6 +172,7 @@ describe("Azure Monitor offline delivery", () => {
         enabled: true,
         storageKeyPrefix,
         providers,
+        maxStorageSizeInBytes,
       }),
     );
     const client = new AzureMonitorExportClient(options);
@@ -307,6 +309,116 @@ describe("Azure Monitor offline delivery", () => {
     } finally {
       finishBody();
       await delivery;
+    }
+  });
+
+  it.each([false, true])("rechecks adopted cooldown (shutdown: %s)", async (shutdown) => {
+    const storage = new MemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    const prefix = crypto.randomUUID();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = new OfflineStore(`${TEST_INSTRUMENTATION_KEY}|${endpoint}`, {
+      enabled: true,
+      storageKeyPrefix: prefix,
+      providers: [StorageProviders.LocalStorage],
+    });
+    expect(await store.writeCooldown(now + 60_000)).toBe(true);
+    const fetch = stubFetch().mockImplementationOnce(hang);
+    const original = offlineClient(prefix);
+    const delivery = exportAsync(original, [envelope("adopted while storage is blocked")]);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const getItem = storage.getItem.bind(storage);
+    const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
+      if (key.endsWith("|cooldown")) throw new DOMException("Access denied", "SecurityError");
+      return getItem(key);
+    });
+    hidePage();
+    loadPage();
+    const replacement = offlineClient(prefix);
+    restorePage();
+    await replacement.forceFlush();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(bufferKeys()).toHaveLength(1);
+    if (shutdown) {
+      await replacement.shutdown();
+      expect(bufferKeys()).toHaveLength(1);
+      loadPage();
+    }
+    read.mockRestore();
+    const active = shutdown ? offlineClient(prefix) : replacement;
+    await active.forceFlush();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(bufferKeys()).toHaveLength(0);
+    clock.mockReturnValue(now + 60_001);
+    await active.forceFlush();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    settleHanging(200);
+    await delivery;
+  });
+
+  it("lets another client save and replay while a custom send holds a batch claim", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const prefix = crypto.randomUUID();
+    let acknowledge: OnCompleteCallback | undefined;
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => {
+      acknowledge = complete;
+    });
+    const fetch = stubFetch();
+    const first = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, undefined, sendPOST);
+    await exportAsync(first, [envelope("claimed")]);
+    online.mockReturnValue(true);
+    const replay = first.forceFlush();
+    try {
+      await vi.waitFor(() => expect(sendPOST).toHaveBeenCalledOnce());
+      online.mockReturnValue(false);
+      const second = offlineClient(prefix);
+      expect(await exportAsync(second, [envelope("second batch")])).toMatchObject({
+        code: ExportResultCode.SUCCESS,
+      });
+      expect(bufferKeys()).toEqual([]);
+      online.mockReturnValue(true);
+      await second.forceFlush();
+      expect(sentNames(fetch)).toEqual([["second batch"]]);
+      acknowledge?.(200, {});
+      await replay;
+      await second.forceFlush();
+      expect(sentNames(fetch)).toEqual([["second batch"]]);
+      expect(sendPOST).toHaveBeenCalledOnce();
+    } finally {
+      acknowledge?.(200, {});
+    }
+  });
+
+  it("does not evict a claimed batch under storage pressure", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const prefix = crypto.randomUUID();
+    let acknowledge: OnCompleteCallback | undefined;
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => {
+      acknowledge = complete;
+    });
+    const first = offlineClient(prefix, TEST_INSTRUMENTATION_KEY, undefined, sendPOST);
+    const claimed = envelope("claimed under pressure");
+    await exportAsync(first, [claimed]);
+    online.mockReturnValue(true);
+    const replay = first.forceFlush();
+    try {
+      await vi.waitFor(() => expect(sendPOST).toHaveBeenCalledOnce());
+      online.mockReturnValue(false);
+      const second = offlineClient(
+        prefix,
+        TEST_INSTRUMENTATION_KEY,
+        undefined,
+        undefined,
+        JSON.stringify([claimed]).length + 300,
+      );
+      await exportAsync(second, [envelope("new under pressure")]);
+      expect(bufferKeys()).toHaveLength(1);
+    } finally {
+      acknowledge?.(200, {});
+      await replay;
     }
   });
 
