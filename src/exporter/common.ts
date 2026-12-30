@@ -42,10 +42,11 @@ let textEncoder: TextEncoder | undefined;
 /** Recognizes metric records before applying percentage sampling. */
 export function isMetricLogRecord(record: ReadableLogRecord): boolean {
   if (record.eventName === EVENT_CUSTOM_METRIC) return true;
-  const duration = record.attributes["browser.page_visit.duration"];
+  if (record.eventName !== "browser.page_visit") return false;
+  const attributes = record.attributes;
+  const duration = attributes["browser.page_visit.duration"];
   return (
-    record.eventName === "browser.page_visit" &&
-    !record.attributes[EXCEPTION_TYPE] &&
+    !attributes[EXCEPTION_TYPE] &&
     typeof duration === "number" &&
     Number.isFinite(duration) &&
     duration >= 0
@@ -73,7 +74,13 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
         (!Number.isInteger(count) ||
           (count as number) <= 0 ||
           (count as number) > 2_147_483_647)) ||
-      attributes["browser.custom_metric.std_dev"] !== undefined
+      attributes["browser.custom_metric.std_dev"] !== undefined ||
+      // With a count, value is a total. Allow rounding at each supplied bound.
+      (typeof count === "number" &&
+        ((typeof min === "number" &&
+          min - (value as number) / count > Math.abs(min) * Number.EPSILON) ||
+          (typeof max === "number" &&
+            (value as number) / count - max > Math.abs(max) * Number.EPSILON)))
     ) {
       try {
         reportWithoutTelemetry(() => diag.warn("Custom metric dropped; invalid fields."));

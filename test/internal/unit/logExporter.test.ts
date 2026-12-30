@@ -46,6 +46,51 @@ function totalPropertyLength(properties: Record<string, string> | undefined): nu
 }
 
 describe("AzureMonitorLogRecordExporter", () => {
+  it("exports caller metric attachments without reading an incompatible distribution registry", async () => {
+    const key = Symbol.for("@microsoft/opentelemetry-browser");
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    const readAttachments = vi.fn(() => {
+      throw new Error("Foreign attachment registry");
+    });
+    const registry = {
+      version: 3,
+      get exceptionAttachments() {
+        return readAttachments();
+      },
+    };
+    Object.defineProperty(globalThis, key, { configurable: true, value: registry });
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    try {
+      expect(
+        await exportLogs(exporter, [
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: {
+              "browser.custom_metric.name": "caller.metric",
+              "browser.custom_metric.value": 42,
+              exceptionLog: "caller logs",
+              exceptionScripts: "[]",
+            },
+          }),
+        ]),
+      ).toEqual({ code: ExportResultCode.SUCCESS });
+      expect(ingestion.requests[0].envelopes[0].data.baseData.properties).toEqual({
+        exceptionLog: "caller logs",
+        exceptionScripts: "[]",
+      });
+      expect(readAttachments).not.toHaveBeenCalled();
+      expect(Reflect.get(globalThis, key)).toBe(registry);
+    } finally {
+      await exporter.shutdown();
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
   it("isolates malformed metrics and exports repeated measurements without mutation or aggregation", async () => {
     const ingestion = createMockIngestionEndpoint();
     vi.stubGlobal("fetch", ingestion.fetch);

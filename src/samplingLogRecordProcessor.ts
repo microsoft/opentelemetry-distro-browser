@@ -15,6 +15,7 @@ import {
 } from "./sampling.js";
 import { copyManagedOperationName } from "./context/operationName.js";
 import { isMetricLogRecord, shouldCollectMetricLog } from "./exporter/common.js";
+import { getExceptionAttachments, setExceptionAttachments } from "./shared/globalOwnership.js";
 
 export interface AzureMonitorSamplingLogRecordProcessorOptions extends BrowserBatchLogRecordProcessorOptions {
   samplingPercentage: number | (() => number | undefined);
@@ -86,6 +87,8 @@ export class AzureMonitorSamplingLogRecordProcessor extends BrowserBatchLogRecor
         },
       }) as ReadWriteLogRecord;
       copyManagedOperationName(record, azureRecord);
+      const attachments = getExceptionAttachments(record);
+      if (attachments) setExceptionAttachments(azureRecord, attachments);
       super.onEmit(azureRecord);
       return;
     }

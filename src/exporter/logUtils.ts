@@ -67,6 +67,7 @@ import type {
 import { USER_ATTRIBUTES } from "../user/constants.js";
 import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
 import { getManagedOperationName } from "../context/operationName.js";
+import { getExceptionAttachments } from "../shared/globalOwnership.js";
 import type { ItemType } from "./customerSdkStats.js";
 
 const promotedLogAttributes = /* @__PURE__ */ new Set([
@@ -434,8 +435,17 @@ export function logToEnvelope(
   instrumentationKey: string,
 ): AzureMonitorEnvelope<MessageData | ExceptionData | PageViewData | CustomEventData | MetricData> {
   const itemType = logItemType(logRecord);
+  let attributes = logRecord.attributes;
+  const attachments = itemType === "CUSTOM_METRIC" ? getExceptionAttachments(logRecord) : undefined;
+  if (attachments) {
+    attributes = { ...attributes };
+    for (const [key, value] of Object.entries(attachments)) {
+      // A caller may have replaced an attachment with an intentional metric dimension.
+      if (attributes[key] === value) delete attributes[key];
+    }
+  }
   const customFields = mapAttributes(
-    logRecord.attributes,
+    attributes,
     logRecord.eventName === EVENT_CUSTOM_METRIC
       ? promotedMetricAttributes
       : isPageView(logRecord.eventName)

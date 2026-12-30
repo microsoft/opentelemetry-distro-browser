@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { diag, type SpanContext } from "@opentelemetry/api";
+import { diag, type Attributes, type SpanContext } from "@opentelemetry/api";
 import type { RouterState } from "../routing/instanceRouter.js";
 import type { PageContextState } from "../routing/pageContext.js";
 import type { BrowserPatchState } from "../instrumentation/sharedBrowserPatches.js";
@@ -61,6 +61,7 @@ interface SharedRegistry {
   /** Managed remote parents must not be treated as synthetic contexts by sampling or export. */
   pageParents?: WeakSet<SpanContext>;
   operationNames?: WeakMap<object, string>;
+  exceptionAttachments?: WeakMap<object, Attributes>;
   router?: RouterState;
   page?: PageContextState;
   unloadSubscribers?: Set<() => void>;
@@ -191,6 +192,19 @@ export function getOperationName(record: object): string | undefined {
   return registry && [1, 2].includes(registry.version)
     ? registry.operationNames?.get(record)
     : undefined;
+}
+
+/** Reads SDK attachment values without initializing a distribution for standalone exporters. */
+export function getExceptionAttachments(record: object): Attributes | undefined {
+  const registry = realm[distroKey] as SharedRegistry | undefined;
+  return registry && [1, 2].includes(registry.version)
+    ? registry.exceptionAttachments?.get(record)
+    : undefined;
+}
+
+/** Keeps attachment ownership across separately bundled enrichment and export processors. */
+export function setExceptionAttachments(record: object, attributes: Attributes): void {
+  (getSharedRegistry().exceptionAttachments ??= new WeakMap()).set(record, attributes);
 }
 
 /** One versioned, realm-local registry shared by separately bundled distribution copies. */

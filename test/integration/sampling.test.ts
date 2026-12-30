@@ -139,6 +139,131 @@ it.each([undefined, 0, 25, 100])(
   },
 );
 
+it.each([undefined, 0, 25, 100])(
+  "omits only SDK exception attachments when a caller converts an exception to a metric at sampling %s",
+  async (samplingPercentage) => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));
+    vi.spyOn(document, "scripts", "get").mockReturnValue(
+      [] as unknown as HTMLCollectionOf<HTMLScriptElement>,
+    );
+    const pipeline = createInMemoryPipeline();
+    const expLog = vi.fn(() => ({ logs: ["SDK exception context"] }));
+    const convert: LogRecordProcessor = {
+      onEmit(record) {
+        if (record.body === "ordinary exception") return;
+        if (record.body === "replace log") {
+          record.setAttribute("exceptionLog", "caller replacement logs");
+        }
+        if (record.body === "replace scripts") {
+          record.setAttribute("exceptionScripts", "caller replacement scripts");
+        }
+        record.eventName = "browser.custom_metric";
+        record.setAttributes({
+          "browser.custom_metric.name": "converted.exception",
+          "browser.custom_metric.value": 42,
+        });
+      },
+      async forceFlush() {},
+      async shutdown() {},
+    };
+    handle = await useMicrosoftOpenTelemetry({
+      ...pipeline.options,
+      logRecordProcessors: [convert, pipeline.logProcessor],
+      azureMonitor: { connectionString: ingestion.connectionString },
+      samplingPercentage,
+      pageView: { enabled: false },
+      expCfg: { inclScripts: true, expLog },
+    });
+    const logger = logs.getLogger("converted-exception-metrics");
+    for (const body of [
+      "SDK only",
+      "caller log",
+      "caller scripts",
+      "caller both",
+      "replace log",
+      "replace scripts",
+      "ordinary exception",
+    ]) {
+      logger.emit({
+        eventName: "exception",
+        body,
+        attributes: {
+          case: body,
+          items: 2,
+          ...(body === "caller log" || body === "caller both"
+            ? { exceptionLog: "caller logs" }
+            : {}),
+          ...(body === "caller scripts" || body === "caller both"
+            ? { exceptionScripts: "caller scripts" }
+            : {}),
+        },
+      });
+    }
+    await handle.forceFlush();
+
+    const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+    const metrics = envelopes.filter((envelope) => envelope.data.baseType === "MetricData");
+    const expectedDimensions = [
+      {},
+      { exceptionLog: "caller logs" },
+      { exceptionScripts: "caller scripts" },
+      { exceptionLog: "caller logs", exceptionScripts: "caller scripts" },
+      { exceptionLog: "caller replacement logs" },
+      { exceptionScripts: "caller replacement scripts" },
+    ];
+    expect(metrics.map((metric) => metric.data.baseData)).toEqual(
+      expectedDimensions.map((dimensions, index) => ({
+        ver: 2,
+        metrics: [{ name: "converted.exception", kind: 0, value: 42 }],
+        properties: {
+          case: [
+            "SDK only",
+            "caller log",
+            "caller scripts",
+            "caller both",
+            "replace log",
+            "replace scripts",
+          ][index],
+          items: "2",
+          ...dimensions,
+        },
+      })),
+    );
+    expect(
+      metrics.every((metric) => metric.sampleRate === (samplingPercentage === 25 ? 25 : undefined)),
+    ).toBe(true);
+    const records = pipeline.logExporter.getFinishedLogRecords();
+    expect(records).toHaveLength(7);
+    expect(records.map((record) => record.attributes.exceptionLog)).toEqual([
+      "SDK exception context",
+      "caller logs",
+      "SDK exception context",
+      "caller logs",
+      "caller replacement logs",
+      "SDK exception context",
+      "SDK exception context",
+    ]);
+    expect(records.map((record) => record.attributes.exceptionScripts)).toEqual([
+      "[]",
+      "[]",
+      "caller scripts",
+      "caller scripts",
+      "[]",
+      "caller replacement scripts",
+      "[]",
+    ]);
+    expect(records.every((record) => record.attributes.items === 2)).toBe(true);
+    if (samplingPercentage === undefined || samplingPercentage === 100) {
+      expect(
+        envelopes.find((envelope) => envelope.data.baseType === "ExceptionData")?.data.baseData
+          .properties,
+      ).toMatchObject({ exceptionLog: "SDK exception context", exceptionScripts: "[]" });
+    }
+    expect(expLog).toHaveBeenCalledTimes(5);
+  },
+);
+
 it("keeps bound metric loggers isolated across instances and runtime sampling updates", async () => {
   const ingestion = createMockIngestionEndpoint();
   vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));

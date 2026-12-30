@@ -127,7 +127,7 @@ export function createAzureMonitorProcessors(
               !shouldCollectSdkStatsLog(record)
             )
               return;
-            if (!shouldCollectMetricLog(record)) return;
+            if (!log && (!queue.pending || !shouldCollectMetricLog(record))) return;
             const percentage = readSamplingPercentage();
             queue.track(() => log?.onEmitWithSamplingPercentage(record, percentage));
           },
