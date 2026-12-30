@@ -48,6 +48,9 @@ All notable changes to this package are documented in this file.
 - Add `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
   Application Insights JS-compatible custom ingestion transports in the distribution and
   standalone Azure Monitor exporters.
+- Document the [Azure Monitor telemetry wire format](docs/azure-monitor-telemetry-contract.md)
+  and snapshot representative outgoing envelopes in Chromium, Firefox, and WebKit to catch
+  changes during OpenTelemetry dependency upgrades.
 - Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet)
   that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
 - Add `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource

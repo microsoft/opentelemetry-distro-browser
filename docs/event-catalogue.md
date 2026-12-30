@@ -389,6 +389,9 @@ events or a public Metrics API. They are not included in the event schemas above
 
 ## Azure Monitor mapping
 
+See the [versioned Azure Monitor telemetry contract](azure-monitor-telemetry-contract.md) for
+the wire fields and their compatibility policy.
+
 Source: [log mapping](../src/exporter/logUtils.ts) and [span mapping](../src/exporter/spanUtils.ts).
 These projections apply to the Azure Monitor exporter; OTLP/custom exporters receive OTel records.
 Table names follow the [Azure Monitor telemetry data model](https://learn.microsoft.com/azure/azure-monitor/app/data-model-complete#types-of-telemetry).

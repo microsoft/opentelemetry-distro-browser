@@ -46,7 +46,12 @@ surface, separate from the preset options.
    the manifest so clean installs resolve the reviewed dependency graph.
 4. Run `npm ci`, `npm ls`, `npm run typecheck`, `npm run lint`, and the unit and browser test suites.
    Upgrades must preserve multi-instance isolation, context propagation, lifecycle cleanup, and
-   tree shaking.
+   tree shaking. Before merging an OpenTelemetry upgrade, verify that the browser integration CI
+   check passed. It runs the [Azure Monitor contract suite](../test/integration/azureMonitorContract.test.ts)
+   in Chromium, Firefox, and WebKit. Do not refresh snapshots just to make an upgrade pass:
+   preserve existing wire fields with targeted exporter mappings, or get package-owner approval
+   for a deliberate [contract change](azure-monitor-telemetry-contract.md). A breaking change to
+   an established GA contract requires a major version.
 5. Review duplicate versions of `@opentelemetry/api`. A release must use one compatible API copy
    in the production dependency graph.
 6. Treat every `0.x` minor update as potentially breaking. Record any compatibility limitation or

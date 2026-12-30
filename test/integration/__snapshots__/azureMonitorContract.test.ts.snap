@@ -1,0 +1,618 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`exports a TTFB measurement from Web Vitals 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "browser.web_vital.delta": 42,
+          "browser.web_vital.navigation_id": 7,
+          "browser.web_vital.value": 42,
+        },
+        "name": "browser.web_vital",
+        "properties": {
+          "browser.web_vital.id": "<browser.web_vital.id>",
+          "browser.web_vital.name": "ttfb",
+          "browser.web_vital.navigation_type": "navigate",
+          "browser.web_vital.rating": "good",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports a user action and a Click Analytics page action > Click Analytics 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "browser.click.time_to_action": 0,
+        },
+        "name": "browser.click",
+        "properties": {
+          "browser.click.action_type": "CL",
+          "browser.click.content": "[{"otel-action":"confirm"}]",
+          "browser.click.coordinates": "10X20",
+          "browser.click.name": "checkout",
+          "browser.click.page_type": "test",
+          "browser.click.parent_id": "not_specified",
+          "browser.click.properties": "{"pageTags":{"metaTags":{}}}",
+          "browser.click.target_url": "https://browser.test/checkout/confirm",
+          "browser.page_view.name": "Contract page",
+          "url.full": "https://browser.test/checkout",
+          "url.referrer": "https://referrer.test/",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports a user action and a Click Analytics page action > user action 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "browser.page.x": 0,
+          "browser.page.y": 0,
+        },
+        "name": "browser.user_action.click",
+        "properties": {
+          "browser.css_selector": "#contract-link",
+          "browser.element.attributes": "{"action":"confirm"}",
+          "browser.mouse_event.button": "left",
+          "browser.tag_name": "A",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports an HTTP dependency from fetch 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "data": "http://127.0.0.1:1234/dependency",
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "GET /dependency",
+        "properties": {
+          "http.request.header.x-test-context": "["contract"]",
+        },
+        "resultCode": "200",
+        "success": true,
+        "target": "127.0.0.1:1234",
+        "type": "Http",
+        "ver": 2,
+      },
+      "baseType": "RemoteDependencyData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.RemoteDependency",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+    },
+    "time": "<time>",
+  },
+  {
+    "data": {
+      "baseData": {
+        "data": "http://127.0.0.1:1234/dependency?status=404",
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "GET /dependency",
+        "properties": {
+          "error.type": "404",
+          "http.request.header.x-test-context": "["contract"]",
+          "http.response.status_text": "Dependency failed",
+        },
+        "resultCode": "404",
+        "success": false,
+        "target": "127.0.0.1:1234",
+        "type": "Http",
+        "ver": 2,
+      },
+      "baseType": "RemoteDependencyData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.RemoteDependency",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports an HTTP dependency from xhr 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "data": "http://127.0.0.1:1234/dependency",
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "GET /dependency",
+        "properties": {
+          "http.request.header.x-test-context": "["contract"]",
+        },
+        "resultCode": "200",
+        "success": true,
+        "target": "127.0.0.1:1234",
+        "type": "Http",
+        "ver": 2,
+      },
+      "baseType": "RemoteDependencyData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.RemoteDependency",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+    },
+    "time": "<time>",
+  },
+  {
+    "data": {
+      "baseData": {
+        "data": "http://127.0.0.1:1234/dependency?status=404",
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "GET /dependency",
+        "properties": {
+          "error.type": "404",
+          "http.request.header.x-test-context": "["contract"]",
+          "http.response.status_text": "Dependency failed",
+        },
+        "resultCode": "404",
+        "success": false,
+        "target": "127.0.0.1:1234",
+        "type": "Http",
+        "ver": 2,
+      },
+      "baseType": "RemoteDependencyData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.RemoteDependency",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports console and browser error records > console 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "message": "contract console warning",
+        "properties": {
+          "browser.console.method": "warn",
+        },
+        "severityLevel": 2,
+        "ver": 2,
+      },
+      "baseType": "MessageData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Message",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports console and browser error records > error 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "exceptions": [
+          {
+            "hasFullStack": true,
+            "message": "contract browser error",
+            "parsedStack": [
+              {
+                "assembly": "at checkout (https://browser.test/app.js:42:7)",
+                "fileName": "https://browser.test/app.js",
+                "level": 0,
+                "line": 42,
+                "method": "checkout",
+              },
+            ],
+            "stack": "TypeError: contract browser error
+    at checkout (https://browser.test/app.js:42:7)",
+            "typeName": "TypeError",
+          },
+        ],
+        "severityLevel": 3,
+        "ver": 2,
+      },
+      "baseType": "ExceptionData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Exception",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports document and SPA page views, document performance, and PageVisitTime > SPA 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "SPA route",
+        "properties": {
+          "refUri": "https://browser.test/initial",
+        },
+        "referredUri": "https://browser.test/initial",
+        "url": "https://browser.test/spa",
+        "ver": 2,
+      },
+      "baseType": "PageViewData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.PageView",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.name": "SPA route",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports document and SPA page views, document performance, and PageVisitTime > document 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "Initial route",
+        "properties": {
+          "refUri": "https://referrer.test/",
+        },
+        "referredUri": "https://referrer.test/",
+        "url": "https://browser.test/initial",
+        "ver": 2,
+      },
+      "baseType": "PageViewData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.PageView",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.name": "Initial route",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports document and SPA page views, document performance, and PageVisitTime > performance 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "domProcessing": "<domProcessing>",
+        "duration": "<duration>",
+        "name": "Initial route",
+        "networkConnect": "<networkConnect>",
+        "perfTotal": "<perfTotal>",
+        "properties": {
+          "refUri": "https://referrer.test/",
+        },
+        "receivedResponse": "<receivedResponse>",
+        "sentRequest": "<sentRequest>",
+        "url": "https://browser.test/initial",
+        "ver": 2,
+      },
+      "baseType": "PageviewPerformanceData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.PageviewPerformance",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.name": "Initial route",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports document and SPA page views, document performance, and PageVisitTime > visit 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "metrics": [
+          {
+            "count": 1,
+            "kind": 0,
+            "max": 0,
+            "min": 0,
+            "name": "PageVisitTime",
+            "value": 0,
+          },
+        ],
+        "properties": {
+          "PageName": "Initial route",
+          "PageUrl": "https://browser.test/initial",
+        },
+        "ver": 2,
+      },
+      "baseType": "MetricData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Metric",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.name": "Initial route",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports manual traces, custom events, requests, and span events > event 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "attempts": 2,
+        },
+        "name": "contract.custom_event",
+        "properties": {
+          "tier": "checkout",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports manual traces, custom events, requests, and span events > request 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "duration": "<duration>",
+        "id": "<id>",
+        "name": "contract request",
+        "responseCode": "0",
+        "success": true,
+        "ver": 2,
+      },
+      "baseType": "RequestData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Request",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports manual traces, custom events, requests, and span events > span exception 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "exceptions": [
+          {
+            "hasFullStack": false,
+            "message": "contract span exception",
+            "typeName": "Error",
+          },
+        ],
+        "ver": 2,
+      },
+      "baseType": "ExceptionData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Exception",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.parentId": "<ai.operation.parentId>",
+    },
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports manual traces, custom events, requests, and span events > traces 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "attempts": 2,
+        },
+        "message": "contract span event",
+        "properties": {
+          "tier": "checkout",
+        },
+        "ver": 2,
+      },
+      "baseType": "MessageData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Message",
+    "tags": {
+      "ai.operation.id": "<ai.operation.id>",
+      "ai.operation.parentId": "<ai.operation.parentId>",
+    },
+    "time": "<time>",
+  },
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "attempts": 2,
+        },
+        "message": "contract trace",
+        "properties": {
+          "tier": "checkout",
+        },
+        "severityLevel": 1,
+        "ver": 2,
+      },
+      "baseType": "MessageData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Message",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports raw navigation and document timing > document timing 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "browser.navigation_timing.dom_complete": 0,
+          "browser.navigation_timing.dom_content_loaded_event_end": 0,
+          "browser.navigation_timing.dom_content_loaded_event_start": 0,
+          "browser.navigation_timing.dom_interactive": 0,
+          "browser.navigation_timing.load_event_end": 0,
+          "browser.navigation_timing.load_event_start": 0,
+          "browser.navigation_timing.redirect_count": 0,
+          "browser.navigation_timing.unload_event_end": 0,
+          "browser.navigation_timing.unload_event_start": 0,
+          "browser.resource_timing.connect_end": 0,
+          "browser.resource_timing.connect_start": 0,
+          "browser.resource_timing.decoded_body_size": 0,
+          "browser.resource_timing.domain_lookup_end": 0,
+          "browser.resource_timing.domain_lookup_start": 0,
+          "browser.resource_timing.duration": 0,
+          "browser.resource_timing.encoded_body_size": 0,
+          "browser.resource_timing.fetch_start": 0,
+          "browser.resource_timing.request_start": 0,
+          "browser.resource_timing.response_end": 0,
+          "browser.resource_timing.response_start": 0,
+          "browser.resource_timing.secure_connection_start": 0,
+          "browser.resource_timing.transfer_size": 0,
+        },
+        "name": "browser.navigation_timing",
+        "properties": {
+          "browser.navigation_timing.type": "navigate",
+          "url.full": "https://browser.test/document",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports raw navigation and document timing > navigation 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "id": "<id>",
+        "name": "https://browser.test/document",
+        "properties": {
+          "browser.navigation.hash_change": "false",
+          "browser.navigation.same_document": "false",
+        },
+        "url": "https://browser.test/document",
+        "ver": 2,
+      },
+      "baseType": "PageViewData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.PageView",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
+
+exports[`exports resource timing for a browser request 1`] = `
+[
+  {
+    "data": {
+      "baseData": {
+        "measurements": {
+          "browser.resource_timing.connect_end": 0,
+          "browser.resource_timing.connect_start": 0,
+          "browser.resource_timing.decoded_body_size": 0,
+          "browser.resource_timing.domain_lookup_end": 0,
+          "browser.resource_timing.domain_lookup_start": 0,
+          "browser.resource_timing.duration": 0,
+          "browser.resource_timing.encoded_body_size": 0,
+          "browser.resource_timing.fetch_start": 0,
+          "browser.resource_timing.redirect_end": 0,
+          "browser.resource_timing.redirect_start": 0,
+          "browser.resource_timing.request_start": 0,
+          "browser.resource_timing.response_end": 0,
+          "browser.resource_timing.response_start": 0,
+          "browser.resource_timing.secure_connection_start": 0,
+          "browser.resource_timing.transfer_size": 0,
+          "browser.resource_timing.worker_start": 0,
+        },
+        "name": "browser.resource_timing",
+        "properties": {
+          "browser.resource_timing.initiator_type": "fetch",
+          "browser.resource_timing.next_hop_protocol": "http/1.1",
+          "url.full": "http://127.0.0.1:1234/dependency?contract-resource",
+        },
+        "ver": 2,
+      },
+      "baseType": "EventData",
+    },
+    "iKey": "00000000-0000-0000-0000-000000000000",
+    "name": "Microsoft.ApplicationInsights.Event",
+    "tags": {},
+    "time": "<time>",
+  },
+]
+`;
