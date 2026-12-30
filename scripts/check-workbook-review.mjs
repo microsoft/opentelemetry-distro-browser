@@ -131,12 +131,16 @@ function checkItem(item, path) {
       "Only Application Insights Logs queries are allowed",
     );
     requireCondition(visualizations.has(content.visualization), path, "Unexpected visualization");
+    requireCondition(
+      typeof content.query === "string" && content.query.trim().length > 0,
+      path,
+      "Expected nonblank Logs query",
+    );
     // Tripwire only. Review complete KQL and substitutions even when this passes.
     requireCondition(
-      typeof content.query === "string" &&
-        !/\b(?:app|workspace|cluster|database|externaldata|external_table)\s*\(|\/subscriptions\/|^\s*\./im.test(
-          content.query,
-        ),
+      !/\b(?:app|workspace|cluster|database|externaldata|external_table)\s*\(|\/subscriptions\/|^\s*\./im.test(
+        content.query,
+      ),
       path,
       "Unexpected query or external resource reference",
     );

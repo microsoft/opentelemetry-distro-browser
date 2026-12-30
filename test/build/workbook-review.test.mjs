@@ -51,3 +51,14 @@ test("rejects a visualization the workbook does not use", (t) => {
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /Unexpected visualization/);
 });
+
+test("rejects blank Logs queries", (t) => {
+  for (const text of ["", " \t\n"]) {
+    const result = checkFixture(t, (items) => {
+      const query = items.find((item) => item.name === "vital-targets");
+      query.content.query = text;
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Expected nonblank Logs query/);
+  }
+});

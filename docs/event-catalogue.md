@@ -439,9 +439,12 @@ Use final-only Web Vitals reporting for the workbook (leave `reportAllChanges` o
 reports for the same observation can share a timestamp, so the workbook cannot reliably identify
 the final value or rating when interim reports are present.
 
-Page drill-down requires an HTTP(S) URL on the Web Vitals event itself. The default setup may not
-record one. Observations without a page URL still count in the overall and group views; the
-workbook does not infer a page from the current SPA route.
+Page drill-down requires an HTTP(S) URL on the Web Vitals event itself. If your app already uses
+`reportSoftNavs: true`, the instrumentation can supply `browser.web_vital.navigation_url` on
+supported browsers when the metric includes a navigation URL. Otherwise, the workbook can use an
+existing sanitized `url.full` that identifies the measured navigation. Observations without a page
+URL still count in the overall and group views; the workbook does not infer a page from the
+current SPA route.
 
 For a quick check without creating a workbook, open **Logs** on the destination **Application
 Insights** resource and run this query for the selected time range:
