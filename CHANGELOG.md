@@ -51,9 +51,10 @@ All notable changes to this package are documented in this file.
 - Document the [Azure Monitor telemetry wire format](docs/azure-monitor-telemetry-contract.md)
   and snapshot representative outgoing envelopes in Chromium, Firefox, and WebKit to catch
   changes during OpenTelemetry dependency upgrades.
-- Export explicit `browser.custom_metric` logs as single-measurement Azure Monitor metrics through
-  the existing log exporter and sender. Exempt custom metrics and valid `PageVisitTime` records
-  from Azure Monitor percentage sampling. No Metrics SDK, `trackMetric()` alias or aggregate support.
+- Export explicit `browser.custom_metric` logs as Azure Monitor metrics through the existing log
+  exporter and sender. Support single measurements and caller-supplied aggregate totals with optional
+  count, minimum and maximum. Exempt custom metrics and valid `PageVisitTime` records from Azure Monitor
+  percentage sampling. No client-side aggregation, Metrics SDK or `trackMetric()` alias is added.
 - Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet)
   that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
 - Add `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource

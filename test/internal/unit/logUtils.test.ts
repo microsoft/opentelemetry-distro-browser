@@ -136,6 +136,68 @@ describe("Azure Monitor log envelope mapping", () => {
     },
   );
 
+  it.each([0, -20, 20, 0.1])(
+    "preserves supplied single-observation bounds equal to the value %s",
+    (value) => {
+      for (const fields of [{ min: value }, { max: value }, { min: value, max: value }]) {
+        const [envelope] = logToEnvelopes(
+          makeLog({
+            eventName: "browser.custom_metric",
+            attributes: {
+              "browser.custom_metric.name": "single.observation",
+              "browser.custom_metric.value": value,
+              "browser.custom_metric.sample_count": 1,
+              ...Object.fromEntries(
+                Object.entries(fields).map(([key, bound]) => [
+                  `browser.custom_metric.${key}`,
+                  bound,
+                ]),
+              ),
+            },
+          }),
+          instrumentationKey,
+        );
+        expect(envelope.data.baseData).toMatchObject({
+          metrics: [{ name: "single.observation", kind: 0, value, count: 1, ...fields }],
+        });
+      }
+    },
+  );
+
+  it.each([0.1, -0.1])(
+    "preserves rounding accumulated while summing 100 observations of %s",
+    (reading) => {
+      const readings = Array<number>(100).fill(reading);
+      const total = readings.reduce((sum, value) => sum + value, 0);
+      expect(total).not.toBe(reading * readings.length);
+      const [envelope] = logToEnvelopes(
+        makeLog({
+          eventName: "browser.custom_metric",
+          attributes: {
+            "browser.custom_metric.name": "accumulated.total",
+            "browser.custom_metric.value": total,
+            "browser.custom_metric.sample_count": readings.length,
+            "browser.custom_metric.min": reading,
+            "browser.custom_metric.max": reading,
+          },
+        }),
+        instrumentationKey,
+      );
+      expect(envelope?.data.baseData).toMatchObject({
+        metrics: [
+          {
+            name: "accumulated.total",
+            kind: 0,
+            value: total,
+            count: 100,
+            min: reading,
+            max: reading,
+          },
+        ],
+      });
+    },
+  );
+
   it.each([
     { "browser.custom_metric.name": undefined },
     { "browser.custom_metric.name": "" },
@@ -160,6 +222,28 @@ describe("Azure Monitor log envelope mapping", () => {
     ].map(([min, max]) => ({
       "browser.custom_metric.min": min,
       "browser.custom_metric.max": max,
+    })),
+    ...[
+      { min: 10 },
+      { min: 30 },
+      { max: 10 },
+      { max: 30 },
+      { min: 10, max: 30 },
+      { min: 20 - Number.EPSILON * 20 },
+      { max: 20 + Number.EPSILON * 20 },
+    ].map((fields) => ({
+      "browser.custom_metric.value": 20,
+      "browser.custom_metric.sample_count": 1,
+      ...Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+      ),
+    })),
+    ...[{ min: 30 }, { max: 20 }].map((fields) => ({
+      "browser.custom_metric.value": 100,
+      "browser.custom_metric.sample_count": 4,
+      ...Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+      ),
     })),
     { "browser.custom_metric.std_dev": 1 },
   ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {

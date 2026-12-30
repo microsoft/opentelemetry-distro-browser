@@ -75,12 +75,13 @@ export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
           (count as number) <= 0 ||
           (count as number) > 2_147_483_647)) ||
       attributes["browser.custom_metric.std_dev"] !== undefined ||
-      // With a count, value is a total. Allow rounding at each supplied bound.
+      (count === 1 && [min, max].some((bound) => bound !== undefined && bound !== value)) ||
+      // With a count, value is a total. Allow rounding accumulated while summing observations.
       (typeof count === "number" &&
         ((typeof min === "number" &&
-          min - (value as number) / count > Math.abs(min) * Number.EPSILON) ||
+          min - (value as number) / count > Math.abs(min) * Number.EPSILON * count) ||
           (typeof max === "number" &&
-            (value as number) / count - max > Math.abs(max) * Number.EPSILON)))
+            (value as number) / count - max > Math.abs(max) * Number.EPSILON * count)))
     ) {
       try {
         reportWithoutTelemetry(() => diag.warn("Custom metric dropped; invalid fields."));

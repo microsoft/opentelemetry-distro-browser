@@ -135,6 +135,9 @@ a usable string name and finite numeric value are required; numeric strings are 
 Supplied aggregate fields must have the types and bounds above. Standard deviation is not
 supported: `browser.custom_metric.std_dev` remains reserved and causes rejection when supplied,
 because Azure did not retain it in stored-value verification.
+When `sample_count` is explicitly `1`, each supplied minimum or maximum must equal `value`.
+With a supplied count, the average must fall within the supplied bounds, allowing rounding
+accumulated while summing observations.
 
 These are distribution extension conventions, not stable upstream metric semantic conventions.
 Ordinary logs, numeric attributes, custom events and Web Vitals are not automatically converted.

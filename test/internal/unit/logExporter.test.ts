@@ -159,6 +159,16 @@ describe("AzureMonitorLogRecordExporter", () => {
             eventName: "browser.custom_metric",
             attributes: { ...attributes, "browser.custom_metric.sample_count": 0 },
           }),
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: {
+              ...attributes,
+              "browser.custom_metric.value": 20,
+              "browser.custom_metric.sample_count": 1,
+              "browser.custom_metric.min": 10,
+              "browser.custom_metric.max": 30,
+            },
+          }),
           createReadableLogRecord({ eventName: "browser.custom_metric", attributes }),
           createReadableLogRecord({ body: "valid sibling", attributes: { items: 2 } }),
         ]),
