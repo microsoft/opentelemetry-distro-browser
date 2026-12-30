@@ -15,6 +15,9 @@ import {
 } from "@opentelemetry/api";
 import { logs, type LoggerProvider } from "@opentelemetry/api";
 import { resourceFromAttributes } from "@opentelemetry/resources";
+import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
+import { AzureMonitorLogRecordExporter } from "../../src/exporter/log.js";
+import { AzureMonitorSamplingLogRecordProcessor } from "../../src/samplingLogRecordProcessor.js";
 import { getInstrumentations } from "../../src/instrumentation/browserInstrumentation/index.js";
 import { expect, inject, it, vi } from "vitest";
 import {
@@ -27,6 +30,8 @@ import type {
   InstrumentationOptions,
 } from "../../src/instrumentation/browserInstrumentation/index.js";
 import { createInMemoryPipeline } from "../fixtures/telemetry.js";
+import { createMockIngestionEndpoint } from "../fixtures/azureMonitor.js";
+import { withoutSdkStats } from "../fixtures/sdkStats.js";
 import { loadBrowserScript as loadScript } from "../fixtures/browserBundle.js";
 
 interface BrowserBundle {
@@ -36,6 +41,7 @@ interface BrowserBundle {
   readonly propagation: PropagationAPI;
   readonly trace: TraceAPI;
   readonly OPENTELEMETRY_BROWSER_VERSION: string;
+  readonly AzureMonitorLogRecordExporter: typeof AzureMonitorLogRecordExporter;
   getInstrumentations(options?: InstrumentationOptions): Promise<BrowserInstrumentation[]>;
   useMicrosoftOpenTelemetry(
     options?: MicrosoftOpenTelemetryBrowserOptions,
@@ -45,6 +51,96 @@ interface BrowserBundle {
 interface InstrumentationBundle {
   getInstrumentations(options?: InstrumentationOptions): Promise<BrowserInstrumentation[]>;
 }
+
+it.each(["source", "minified IIFE"])(
+  "preserves metric attachment ownership between the %s initializer and a separately bundled exporter",
+  async (initializerCopy) => {
+    const restoreDefine = preserveAmdDefine();
+    const microsoft = Object.getOwnPropertyDescriptor(window, "Microsoft");
+    delete window.define;
+    delete window.Microsoft;
+    let script: HTMLScriptElement | undefined;
+    let bundle: BrowserBundle | undefined;
+    let handle: MicrosoftOpenTelemetryBrowser | undefined;
+    try {
+      script = await loadScript("opentelemetry-browser.iife.min.js");
+      bundle = getBrowserBundle();
+      if (!bundle) throw new Error("The minified IIFE bundle did not load");
+      const ingestion = createMockIngestionEndpoint();
+      vi.stubGlobal("fetch", withoutSdkStats(ingestion.fetch));
+      const initialize =
+        initializerCopy === "source" ? useMicrosoftOpenTelemetry : bundle.useMicrosoftOpenTelemetry;
+      const Exporter =
+        initializerCopy === "source"
+          ? bundle.AzureMonitorLogRecordExporter
+          : AzureMonitorLogRecordExporter;
+      const processor = new AzureMonitorSamplingLogRecordProcessor({
+        exporter: new Exporter({ connectionString: ingestion.connectionString }),
+        samplingPercentage: 25,
+      });
+      const pipeline = createInMemoryPipeline();
+      const convert: LogRecordProcessor = {
+        onEmit(record) {
+          record.eventName = "browser.custom_metric";
+          record.setAttributes({
+            "browser.custom_metric.name": "converted.exception",
+            "browser.custom_metric.value": 42,
+          });
+        },
+        async forceFlush() {},
+        async shutdown() {},
+      };
+      handle = await initialize({
+        ...pipeline.options,
+        logRecordProcessors: [convert, pipeline.logProcessor, processor],
+        pageView: { enabled: false },
+        session: { enabled: false },
+        userContext: { enabled: false },
+        expCfg: { expLog: () => ({ logs: ["SDK exception context"] }) },
+      });
+      const logger = logs.getLogger("cross-bundle-metric-attachments");
+      logger.emit({ eventName: "exception", attributes: { dimension: "kept" } });
+      logger.emit({
+        eventName: "exception",
+        attributes: { exceptionLog: "caller logs", dimension: "kept" },
+      });
+      await handle.forceFlush();
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+        "MetricData",
+        "MetricData",
+      ]);
+      expect(envelopes.map((envelope) => envelope.data.baseData.properties)).toEqual([
+        { dimension: "kept" },
+        { exceptionLog: "caller logs", dimension: "kept" },
+      ]);
+      expect(envelopes.map((envelope) => envelope.sampleRate)).toEqual([25, 25]);
+      expect(
+        pipeline.logExporter
+          .getFinishedLogRecords()
+          .map((record) => record.attributes.exceptionLog),
+      ).toEqual(["SDK exception context", "caller logs"]);
+    } finally {
+      try {
+        await handle?.shutdown();
+      } finally {
+        for (const api of [bundle, { trace, logs, propagation, context, diag }]) {
+          api?.trace.disable();
+          api?.logs.disable();
+          api?.propagation.disable();
+          api?.context.disable();
+          api?.diag.disable();
+        }
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        script?.remove();
+        if (microsoft) Object.defineProperty(window, "Microsoft", microsoft);
+        else delete window.Microsoft;
+        restoreDefine();
+      }
+    }
+  },
+);
 
 it("keeps early CommonJS handles working when the browser bundle shares the ESM API", async () => {
   const url = new URL("/mixed-api.js", inject("cdnPageOrigin")).href;

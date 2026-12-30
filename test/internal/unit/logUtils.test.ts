@@ -10,6 +10,7 @@ import { MaxPropertyLengths, MAX_BEACON_BODY_SIZE } from "../../../src/exporter/
 import type { ExceptionData, PageViewData } from "../../../src/exporter/telemetryModels.js";
 import {
   createExceptionDetails,
+  logItemType,
   logToEnvelope,
   logToEnvelopes,
 } from "../../../src/exporter/logUtils.js";
@@ -28,6 +29,307 @@ const pageViewDiagnostics = {
 };
 
 describe("Azure Monitor log envelope mapping", () => {
+  // AIJS v3.4.5 Metric/MetricEnvelopeCreator: average is forwarded as value, kind is 0,
+  // and absent count/min/max/stdDev are omitted, not synthesized from interface defaults.
+  it.each([0, -42, 42.5])("maps a custom measurement %s to exactly one metric point", (value) => {
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "  checkout.duration  ",
+        "browser.custom_metric.value": value,
+        "exception.type": "not-an-exception",
+        "session.id": "metric-session",
+        "enduser.id": "metric-user",
+        [AZURE_MONITOR_SAMPLE_RATE]: 25,
+        currency: "USD",
+        items: 2,
+        zero: 0,
+        adjustment: -2.5,
+      },
+    });
+    const attributes = { ...record.attributes };
+    setManagedOperationName(record, "Checkout");
+    const envelopes = logToEnvelopes(record, instrumentationKey);
+
+    expect(logItemType(record)).toBe("CUSTOM_METRIC");
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({
+      name: "Microsoft.ApplicationInsights.Metric",
+      iKey: instrumentationKey,
+      time: "2025-01-01T00:00:00.000Z",
+      sampleRate: 25,
+      tags: {
+        "ai.operation.id": record.spanContext?.traceId,
+        "ai.operation.parentId": record.spanContext?.spanId,
+        "ai.operation.name": "Checkout",
+        "ai.session.id": "metric-session",
+        "ai.user.authUserId": "metric-user",
+        "ai.cloud.role": "browser-store",
+      },
+    });
+    expect(envelopes[0].data).toEqual({
+      baseType: "MetricData",
+      baseData: {
+        ver: 2,
+        metrics: [{ name: "checkout.duration", kind: 0, value }],
+        properties: { currency: "USD", items: "2", zero: "0", adjustment: "-2.5" },
+      },
+    });
+    expect(envelopes[0].data.baseData).not.toHaveProperty("measurements");
+    expect(record.attributes).toEqual(attributes);
+  });
+
+  it("trims and bounds metric names using the AIJS 1024-character limit without splitting surrogates", () => {
+    const envelope = logToEnvelope(
+      makeLog({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": ` ${"n".repeat(1023)}😀tail `,
+          "browser.custom_metric.value": 1,
+          dimension: "x".repeat(9000),
+        },
+      }),
+      instrumentationKey,
+    );
+    expect(envelope.data.baseData).toMatchObject({
+      metrics: [{ name: "n".repeat(1023), kind: 0, value: 1 }],
+      properties: { dimension: "x".repeat(8192) },
+    });
+  });
+
+  it.each([
+    { fields: {}, point: {} },
+    { fields: { sample_count: 4 }, point: { count: 4 } },
+    { fields: { sample_count: 2_147_483_647 }, point: { count: 2_147_483_647 } },
+    { fields: { sample_count: 1, min: 100, max: 100 }, point: { count: 1, min: 100, max: 100 } },
+    { fields: { sample_count: 4, min: 10, max: 40 }, point: { count: 4, min: 10, max: 40 } },
+    { fields: { min: -2.5, max: 100 }, point: { min: -2.5, max: 100 } },
+    { fields: { min: -10, max: -1 }, point: { min: -10, max: -1 } },
+    { fields: { min: 0 }, point: { min: 0 } },
+    { fields: { max: 100 }, point: { max: 100 } },
+    { fields: { min: 0, max: 0 }, point: { min: 0, max: 0 } },
+  ])(
+    "maps supplied aggregate fields without changing the total or adding defaults: $fields",
+    ({ fields, point }) => {
+      const record = makeLog({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": "batch.total",
+          "browser.custom_metric.value": 100,
+          ...Object.fromEntries(
+            Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+          ),
+          items: 2,
+        },
+      });
+      const original = { ...record.attributes };
+      const [envelope] = logToEnvelopes(record, instrumentationKey);
+      expect(JSON.parse(JSON.stringify(envelope.data))).toEqual({
+        baseType: "MetricData",
+        baseData: {
+          ver: 2,
+          metrics: [{ name: "batch.total", kind: 0, value: 100, ...point }],
+          properties: { items: "2" },
+        },
+      });
+      expect(record.attributes).toEqual(original);
+    },
+  );
+
+  it.each([0, -20, 20, 0.1])(
+    "preserves supplied single-observation bounds equal to the value %s",
+    (value) => {
+      for (const fields of [{ min: value }, { max: value }, { min: value, max: value }]) {
+        const [envelope] = logToEnvelopes(
+          makeLog({
+            eventName: "browser.custom_metric",
+            attributes: {
+              "browser.custom_metric.name": "single.observation",
+              "browser.custom_metric.value": value,
+              "browser.custom_metric.sample_count": 1,
+              ...Object.fromEntries(
+                Object.entries(fields).map(([key, bound]) => [
+                  `browser.custom_metric.${key}`,
+                  bound,
+                ]),
+              ),
+            },
+          }),
+          instrumentationKey,
+        );
+        expect(envelope.data.baseData).toMatchObject({
+          metrics: [{ name: "single.observation", kind: 0, value, count: 1, ...fields }],
+        });
+      }
+    },
+  );
+
+  it.each([0.1, -0.1])(
+    "preserves rounding accumulated while summing 100 observations of %s",
+    (reading) => {
+      const readings = Array<number>(100).fill(reading);
+      const total = readings.reduce((sum, value) => sum + value, 0);
+      expect(total).not.toBe(reading * readings.length);
+      const [envelope] = logToEnvelopes(
+        makeLog({
+          eventName: "browser.custom_metric",
+          attributes: {
+            "browser.custom_metric.name": "accumulated.total",
+            "browser.custom_metric.value": total,
+            "browser.custom_metric.sample_count": readings.length,
+            "browser.custom_metric.min": reading,
+            "browser.custom_metric.max": reading,
+          },
+        }),
+        instrumentationKey,
+      );
+      expect(envelope?.data.baseData).toMatchObject({
+        metrics: [
+          {
+            name: "accumulated.total",
+            kind: 0,
+            value: total,
+            count: 100,
+            min: reading,
+            max: reading,
+          },
+        ],
+      });
+    },
+  );
+
+  it.each([
+    [10, 40],
+    [-40, -10],
+    [-10, 40],
+    [0, 0],
+    [0.1, 0.2],
+    [-0.1, 0.2],
+    [-Number.MAX_VALUE, Number.MAX_VALUE],
+    [Number.MAX_VALUE / 4, Number.MAX_VALUE / 2],
+    [Number.MIN_VALUE, Number.MIN_VALUE * 2],
+    [10, 40, 10, 40],
+    [10, 40, 20, 30],
+    [-Number.MAX_VALUE, Number.MAX_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE],
+  ])("preserves valid aggregate totals represented by observations %j", (...readings) => {
+    const total = readings.reduce((sum, value) => sum + value, 0);
+    const min = Math.min(...readings);
+    const max = Math.max(...readings);
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "bounded.total",
+        "browser.custom_metric.value": total,
+        "browser.custom_metric.sample_count": readings.length,
+        "browser.custom_metric.min": min,
+        "browser.custom_metric.max": max,
+      },
+    });
+    const [envelope] = logToEnvelopes(record, instrumentationKey);
+    expect(envelope?.data.baseData).toMatchObject({
+      metrics: [{ name: "bounded.total", kind: 0, value: total, count: readings.length, min, max }],
+    });
+    expect(record.attributes["browser.custom_metric.value"]).toBe(total);
+  });
+
+  it.each([
+    { "browser.custom_metric.name": undefined },
+    { "browser.custom_metric.name": "" },
+    { "browser.custom_metric.name": " \t\n " },
+    { "browser.custom_metric.name": 42 },
+    { "browser.custom_metric.name": ["metric"] },
+    ...[undefined, NaN, Infinity, -Infinity, "42", false, [42]].map((value) => ({
+      "browser.custom_metric.value": value,
+    })),
+    ...["sample_count", "min", "max"].flatMap((field) =>
+      [NaN, Infinity, -Infinity, "4", false, [4]].map((value) => ({
+        [`browser.custom_metric.${field}`]: value,
+      })),
+    ),
+    ...[0, -1, 1.5, 2_147_483_648].map((value) => ({
+      "browser.custom_metric.sample_count": value,
+    })),
+    ...[
+      [3, 2],
+      [0, -1],
+      [-1, -2],
+    ].map(([min, max]) => ({
+      "browser.custom_metric.min": min,
+      "browser.custom_metric.max": max,
+    })),
+    ...[
+      { min: 10 },
+      { min: 30 },
+      { max: 10 },
+      { max: 30 },
+      { min: 10, max: 30 },
+      { min: 20 - Number.EPSILON * 20 },
+      { max: 20 + Number.EPSILON * 20 },
+    ].map((fields) => ({
+      "browser.custom_metric.value": 20,
+      "browser.custom_metric.sample_count": 1,
+      ...Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+      ),
+    })),
+    ...[{ min: 30 }, { max: 20 }].map((fields) => ({
+      "browser.custom_metric.value": 100,
+      "browser.custom_metric.sample_count": 4,
+      ...Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [`browser.custom_metric.${key}`, value]),
+      ),
+    })),
+    ...[
+      { value: 60, count: 2, min: 10, max: 40 },
+      { value: 40, count: 2, min: 10, max: 40 },
+      { value: -60, count: 2, min: -40, max: -10 },
+      { value: -40, count: 2, min: -40, max: -10 },
+      { value: 50, count: 4, min: 10, max: 40 },
+      { value: 150, count: 4, min: 10, max: 40 },
+      { value: Number.MAX_VALUE, count: 2, min: -Number.MAX_VALUE, max: Number.MAX_VALUE },
+      { value: Number.MIN_VALUE * 4, count: 2, min: Number.MIN_VALUE, max: Number.MIN_VALUE * 2 },
+    ].map(({ value, count, min, max }) => ({
+      "browser.custom_metric.value": value,
+      "browser.custom_metric.sample_count": count,
+      "browser.custom_metric.min": min,
+      "browser.custom_metric.max": max,
+    })),
+    { "browser.custom_metric.std_dev": 1 },
+  ])("rejects malformed or unsupported aggregate metric fields at export %j", (attributes) => {
+    const record = makeLog({
+      eventName: "browser.custom_metric",
+      attributes: {
+        "browser.custom_metric.name": "checkout.duration",
+        "browser.custom_metric.value": 42,
+        ...attributes,
+      },
+    });
+    expect(logToEnvelopes(record, instrumentationKey)).toEqual([]);
+  });
+
+  it.each([undefined, "ordinary.event", "browser.web_vital", "browser.console"])(
+    "does not convert numeric fields or a metric name without the explicit marker (%s)",
+    (eventName) => {
+      const envelope = logToEnvelope(
+        makeLog({
+          eventName,
+          attributes: {
+            "browser.custom_metric.name": "checkout.duration",
+            "browser.custom_metric.value": 42,
+          },
+        }),
+        instrumentationKey,
+      );
+      expect(envelope.data.baseType).toBe(
+        eventName && eventName !== "browser.console" ? "EventData" : "MessageData",
+      );
+      expect(envelope.data.baseData.properties).toEqual({
+        "browser.custom_metric.name": "checkout.duration",
+      });
+      expect(envelope.data.baseData.measurements).toEqual({ "browser.custom_metric.value": 42 });
+    },
+  );
+
   it("maps service.version to application context", () => {
     const envelope = logToEnvelope(
       makeLog({
@@ -419,10 +721,11 @@ describe("Azure Monitor log envelope mapping", () => {
             PageName: "Previous page",
             PageUrl: "https://example.test/previous?token=REDACTED",
             custom: "kept",
+            itemCount: "3",
           },
-          measurements: { itemCount: 3 },
         },
       });
+      expect(envelope.data.baseData).not.toHaveProperty("measurements");
       expect(record.attributes).toEqual(originalAttributes);
     },
   );

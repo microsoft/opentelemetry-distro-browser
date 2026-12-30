@@ -1,8 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import type { Attributes, HrTime, SpanContext } from "@opentelemetry/api";
+import { diag, type Attributes, type HrTime, type SpanContext } from "@opentelemetry/api";
 import { SDK_INFO } from "@opentelemetry/core";
+import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import {
   ATTR_SERVICE_VERSION,
   ATTR_TELEMETRY_SDK_VERSION,
@@ -14,6 +15,7 @@ import {
 import { OPENTELEMETRY_BROWSER_VERSION } from "../shared/constants.js";
 import { isNonEmptyString, selectNonEmptyString } from "../shared/isNonEmptyString.js";
 import { isPageContext } from "../shared/pageOperationContext.js";
+import { reportWithoutTelemetry } from "../shared/globalOwnership.js";
 import type { AzureMonitorBaseData, AzureMonitorEnvelope } from "./telemetryModels.js";
 import {
   ATTR_ENDUSER_ID,
@@ -22,11 +24,98 @@ import {
   ATTR_USER_ID,
 } from "../user/constants.js";
 import { AZURE_MONITOR_SAMPLE_RATE } from "../sampling.js";
-import { MaxPropertyLengths } from "./constants.js";
+import {
+  ATTR_CUSTOM_METRIC_NAME,
+  ATTR_CUSTOM_METRIC_VALUE,
+  ATTR_CUSTOM_METRIC_COUNT,
+  ATTR_CUSTOM_METRIC_MIN,
+  ATTR_CUSTOM_METRIC_MAX,
+  EVENT_CUSTOM_METRIC,
+  EXCEPTION_TYPE,
+  MaxPropertyLengths,
+} from "./constants.js";
 
 let unloadingCount = 0;
 let textDecoder: TextDecoder | undefined;
 let textEncoder: TextEncoder | undefined;
+
+/** Recognizes metric records before applying percentage sampling. */
+export function isMetricLogRecord(record: ReadableLogRecord): boolean {
+  if (record.eventName === EVENT_CUSTOM_METRIC) return true;
+  if (record.eventName !== "browser.page_visit") return false;
+  const attributes = record.attributes;
+  const duration = attributes["browser.page_visit.duration"];
+  return (
+    !attributes[EXCEPTION_TYPE] &&
+    typeof duration === "number" &&
+    Number.isFinite(duration) &&
+    duration >= 0
+  );
+}
+
+/** Rejects malformed marked metrics at Azure Monitor queue and export boundaries only. */
+export function shouldCollectMetricLog(record: ReadableLogRecord): boolean {
+  if (record.eventName === EVENT_CUSTOM_METRIC) {
+    const attributes = record.attributes;
+    const name = attributes[ATTR_CUSTOM_METRIC_NAME];
+    const value = attributes[ATTR_CUSTOM_METRIC_VALUE];
+    const count = attributes[ATTR_CUSTOM_METRIC_COUNT];
+    const min = attributes[ATTR_CUSTOM_METRIC_MIN];
+    const max = attributes[ATTR_CUSTOM_METRIC_MAX];
+    if (
+      !isNonEmptyString(name) ||
+      !name.trim() ||
+      !Number.isFinite(value) ||
+      [min, max].some((attribute) => {
+        return attribute !== undefined && !Number.isFinite(attribute);
+      }) ||
+      (min !== undefined && max !== undefined && (min as number) > (max as number)) ||
+      (count !== undefined &&
+        (!Number.isInteger(count) ||
+          (count as number) <= 0 ||
+          (count as number) > 2_147_483_647)) ||
+      attributes["browser.custom_metric.std_dev"] !== undefined ||
+      (typeof count === "number" &&
+        !isMetricAggregateInRange(
+          value as number,
+          count,
+          min as number | undefined,
+          max as number | undefined,
+        ))
+    ) {
+      try {
+        reportWithoutTelemetry(() => diag.warn("Custom metric dropped; invalid fields."));
+      } catch {
+        // Application diagnostic loggers must not turn validation rejection into a batch failure.
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+function isMetricAggregateInRange(
+  value: number,
+  count: number,
+  min: number | undefined,
+  max: number | undefined,
+): boolean {
+  if (count === 1) return [min, max].every((bound) => bound === undefined || bound === value);
+  // Normalize before combining bounds to avoid overflow and preserve subnormal observations.
+  const scale = Math.max(
+    Math.abs(value / count),
+    Math.abs(min ?? 0),
+    Math.abs(max ?? 0),
+    Number.MIN_VALUE,
+  );
+  const average = value / scale / count;
+  const lower = min === undefined ? -Infinity : min / scale;
+  const upper = max === undefined ? Infinity : max / scale;
+  // Both extrema represent actual observations, so reserve one occurrence of each.
+  const offset = min !== undefined && max !== undefined ? (upper - lower) / count : 0;
+  const tolerance = Number.EPSILON * (count + 2);
+  return average >= lower + offset - tolerance && average <= upper - offset + tolerance;
+}
 
 export function isUnloading(): boolean {
   return unloadingCount > 0;
@@ -120,6 +209,7 @@ export function mapAttributes(
   attributes: Attributes,
   promotedAttributes: ReadonlySet<string>,
   omitPromotedOsAttributes = false,
+  useMeasurements = true,
 ): Pick<AzureMonitorBaseData, "properties" | "measurements"> {
   const properties: Record<string, string> = {};
   const measurements: Record<string, number> = {};
@@ -137,7 +227,7 @@ export function mapAttributes(
     ) {
       continue;
     }
-    if (typeof value === "number" && Number.isFinite(value)) {
+    if (useMeasurements && typeof value === "number" && Number.isFinite(value)) {
       measurements[key] = value;
     } else {
       properties[key] = serializeAttribute(value);

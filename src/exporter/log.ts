@@ -7,6 +7,7 @@ import { AzureMonitorExportClient, type AzureMonitorOptions } from "./base.js";
 import { logItemType, appendLogEnvelopes } from "./logUtils.js";
 import { customerSdkStats } from "./customerSdkStats.js";
 import { CUSTOMER_SDK_STATS_ENABLED } from "../shared/buildFeatures.js";
+import { shouldCollectMetricLog } from "./common.js";
 
 /**
  * Exports OpenTelemetry log records to Azure Monitor.
@@ -35,7 +36,9 @@ export class AzureMonitorLogRecordExporter implements LogRecordExporter {
     this.#client.exportRecords(
       logs,
       (log, envelopes) => appendLogEnvelopes(log, this.#client.instrumentationKey, envelopes),
-      CUSTOMER_SDK_STATS_ENABLED ? logItemType : undefined,
+      CUSTOMER_SDK_STATS_ENABLED
+        ? (log) => (shouldCollectMetricLog(log) ? logItemType(log) : undefined)
+        : undefined,
       callback,
       CUSTOMER_SDK_STATS_ENABLED ? this.#client.itemStats?.shouldCollectLog : undefined,
     );

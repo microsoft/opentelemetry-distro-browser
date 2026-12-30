@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+import { diag } from "@opentelemetry/api";
 import { ExportResultCode } from "@opentelemetry/core";
 import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +46,158 @@ function totalPropertyLength(properties: Record<string, string> | undefined): nu
 }
 
 describe("AzureMonitorLogRecordExporter", () => {
+  it("exports caller metric attachments without reading an incompatible distribution registry", async () => {
+    const key = Symbol.for("@microsoft/opentelemetry-browser");
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    const readAttachments = vi.fn(() => {
+      throw new Error("Foreign attachment registry");
+    });
+    const registry = {
+      version: 3,
+      get exceptionAttachments() {
+        return readAttachments();
+      },
+    };
+    Object.defineProperty(globalThis, key, { configurable: true, value: registry });
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    try {
+      expect(
+        await exportLogs(exporter, [
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: {
+              "browser.custom_metric.name": "caller.metric",
+              "browser.custom_metric.value": 42,
+              exceptionLog: "caller logs",
+              exceptionScripts: "[]",
+            },
+          }),
+        ]),
+      ).toEqual({ code: ExportResultCode.SUCCESS });
+      expect(ingestion.requests[0].envelopes[0].data.baseData.properties).toEqual({
+        exceptionLog: "caller logs",
+        exceptionScripts: "[]",
+      });
+      expect(readAttachments).not.toHaveBeenCalled();
+      expect(Reflect.get(globalThis, key)).toBe(registry);
+    } finally {
+      await exporter.shutdown();
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  it("isolates malformed metrics and exports repeated measurements without mutation or aggregation", async () => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    const warn = vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    const metric = (value: number) =>
+      createReadableLogRecord({
+        eventName: "browser.custom_metric",
+        attributes: {
+          "browser.custom_metric.name": "checkout.duration",
+          "browser.custom_metric.value": value,
+        },
+      });
+    const records = [
+      metric(0),
+      metric(NaN),
+      metric(-42.5),
+      createReadableLogRecord({ body: "ordinary log" }),
+    ];
+    const original = records.map((record) => ({ ...record.attributes }));
+    try {
+      expect(await exportLogs(exporter, records)).toEqual({ code: ExportResultCode.SUCCESS });
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+        "MetricData",
+        "MetricData",
+        "MessageData",
+      ]);
+      expect(envelopes.slice(0, 2).map((envelope) => envelope.data.baseData)).toEqual([
+        { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: 0 }] },
+        { ver: 2, metrics: [{ name: "checkout.duration", kind: 0, value: -42.5 }] },
+      ]);
+      expect(warn).toHaveBeenCalledExactlyOnceWith("Custom metric dropped; invalid fields.");
+      expect(records.map((record) => record.attributes)).toEqual(original);
+      ingestion.requests.splice(0);
+      expect(await exportLogs(exporter, [metric(Infinity)])).toEqual({
+        code: ExportResultCode.SUCCESS,
+      });
+      expect(ingestion.requests).toEqual([]);
+    } finally {
+      await exporter.shutdown();
+    }
+  });
+
+  it("exports supplied totals and string dimensions while isolating invalid aggregates", async () => {
+    const ingestion = createMockIngestionEndpoint();
+    vi.stubGlobal("fetch", ingestion.fetch);
+    vi.spyOn(diag, "warn").mockImplementation(() => {});
+    const exporter = new AzureMonitorLogRecordExporter({
+      connectionString: ingestion.connectionString,
+    });
+    const attributes = {
+      "browser.custom_metric.name": "batch.total",
+      "browser.custom_metric.value": 100,
+      "browser.custom_metric.sample_count": 4,
+      "browser.custom_metric.min": 10,
+      "browser.custom_metric.max": 40,
+      items: 2,
+    };
+    try {
+      expect(
+        await exportLogs(exporter, [
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: { ...attributes, "browser.custom_metric.sample_count": 0 },
+          }),
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: {
+              ...attributes,
+              "browser.custom_metric.value": 20,
+              "browser.custom_metric.sample_count": 1,
+              "browser.custom_metric.min": 10,
+              "browser.custom_metric.max": 30,
+            },
+          }),
+          createReadableLogRecord({
+            eventName: "browser.custom_metric",
+            attributes: {
+              ...attributes,
+              "browser.custom_metric.value": 60,
+              "browser.custom_metric.sample_count": 2,
+            },
+          }),
+          createReadableLogRecord({ eventName: "browser.custom_metric", attributes }),
+          createReadableLogRecord({ body: "valid sibling", attributes: { items: 2 } }),
+        ]),
+      ).toEqual({ code: ExportResultCode.SUCCESS });
+      const envelopes = ingestion.requests.flatMap((request) => request.envelopes);
+      expect(envelopes.map((envelope) => envelope.data.baseType)).toEqual([
+        "MetricData",
+        "MessageData",
+      ]);
+      expect(envelopes[0].data.baseData).toEqual({
+        ver: 2,
+        metrics: [{ name: "batch.total", kind: 0, value: 100, count: 4, min: 10, max: 40 }],
+        properties: { items: "2" },
+      });
+      expect(envelopes[0].data.baseData).not.toHaveProperty("measurements");
+      expect(envelopes[1].data.baseData.measurements).toEqual({ items: 2 });
+    } finally {
+      await exporter.shutdown();
+    }
+  });
+
   it("falls back to HTTPS instead of exporting logs to a non-loopback HTTP endpoint", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("", { status: 200 }));
     vi.stubGlobal("fetch", fetch);
