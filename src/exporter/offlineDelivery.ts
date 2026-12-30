@@ -92,6 +92,7 @@ class OfflineDelivery implements OfflinePolicy {
     void this.replay();
   };
   #pending: Promise<void> | undefined;
+  #replayRequested = false;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #retryAt = 0;
   readonly #adopted = new Set<() => Promise<void>>();
@@ -125,11 +126,7 @@ class OfflineDelivery implements OfflinePolicy {
   async #save(body: string, retryAt?: number, backup?: OfflineBackup): Promise<boolean> {
     const saved = await this.#locked(async () => {
       if (retryAt !== undefined) await this.#shareCooldown(retryAt);
-      const prefix = this.#claimPrefix();
-      const { held } = await globalThis.navigator.locks.query();
-      const protectedIds = new Set(
-        held?.flatMap(({ name }) => (name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])),
-      );
+      const protectedIds = await this.#claimedIds();
       for (const store of [this.#store, ...this.#recovery]) {
         if (this.destination.signal.aborted || backup?.owns() === false) return false;
         const createdAt = Date.now();
@@ -220,7 +217,10 @@ class OfflineDelivery implements OfflinePolicy {
   public readonly replay = (): Promise<void> => {
     clearTimeout(this.#retry);
     this.#retry = undefined;
-    if (this.#pending) return this.#pending;
+    if (this.#pending) {
+      this.#replayRequested = true;
+      return this.#pending;
+    }
     if (this.#stop.signal.aborted || globalThis.navigator.onLine === false)
       return Promise.resolve();
     if (isUnloading()) {
@@ -234,6 +234,10 @@ class OfflineDelivery implements OfflinePolicy {
       Promise.allSettled(adopted.map((attempt) => attempt())),
     ]).then(([complete]) => {
       this.#pending = undefined;
+      if (this.#replayRequested) {
+        this.#replayRequested = false;
+        return this.replay();
+      }
       if (complete !== true) this.#scheduleReplay(complete);
     });
     return this.#pending;
@@ -272,9 +276,15 @@ class OfflineDelivery implements OfflinePolicy {
         ]);
         if (deadline === undefined) return 5_000;
         const cooldown = deadline;
+        // While we hold the queue lock, other clients can release claims but cannot start new ones.
+        const claimed = await this.#claimedIds();
         const entries = stored
           .flat()
-          .filter(({ batch }) => !skipped.has(batch.id))
+          .filter(({ batch }) => {
+            if (!claimed.has(batch.id)) return !skipped.has(batch.id);
+            repairAt = Math.min(repairAt, now + 5_000);
+            return false;
+          })
           .map((entry) => {
             const key = this.#settlementKey(entry.batch.id);
             return { ...entry, key, pending: pendingSettlements.get(key) };
@@ -392,6 +402,14 @@ class OfflineDelivery implements OfflinePolicy {
 
   #claimPrefix(): string {
     return `${this.#lockName}|batch|`;
+  }
+
+  async #claimedIds(): Promise<Set<string>> {
+    const prefix = this.#claimPrefix();
+    const { held } = await globalThis.navigator.locks.query();
+    return new Set(
+      held?.flatMap(({ name }) => (name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])),
+    );
   }
 
   #claim(

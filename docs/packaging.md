@@ -110,12 +110,12 @@ in each Node job's check summary and uploads all three files as build artifacts.
 
 Every executable published entry point has absolute minified, gzip and Brotli budgets:
 
-| Entry point          | Minified |     Gzip | Brotli |
-| -------------------- | -------: | -------: | -----: |
-| `.`                  |   185 kB |    58 kB |  51 kB |
-| `./instrumentations` | 84.25 kB |  31.5 kB |  28 kB |
-| `./debug`            |    16 kB |     6 kB |   5 kB |
-| `./snippet`          |  11.5 kB | 4.875 kB | 4.5 kB |
+| Entry point          | Minified |     Gzip |   Brotli |
+| -------------------- | -------: | -------: | -------: |
+| `.`                  |   187 kB |  58.5 kB | 51.25 kB |
+| `./instrumentations` | 84.25 kB |  31.5 kB |    28 kB |
+| `./debug`            |    16 kB |     6 kB |     5 kB |
+| `./snippet`          |  11.5 kB | 4.875 kB |   4.5 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
@@ -127,10 +127,10 @@ comparison remains informational and does not replace the absolute gate.
 emits them, so it must run after a production build. Their budgets block in every release channel,
 including alpha:
 
-| Artifact                                                   | Minified |    Gzip |   Brotli |
-| ---------------------------------------------------------- | -------: | ------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  | 216.5 kB | 69.5 kB | 60.25 kB |
-| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB |   20 kB |    18 kB |
+| Artifact                                                   |  Minified |     Gzip |  Brotli |
+| ---------------------------------------------------------- | --------: | -------: | ------: |
+| `opentelemetry-browser.{iife,umd}.min.js`                  | 216.75 kB | 69.75 kB | 60.5 kB |
+| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` |  64.75 kB |    20 kB |   18 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
 and conservative timing-overlap tracking. The self-contained SDK bundles include the instrumentation

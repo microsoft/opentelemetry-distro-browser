@@ -391,6 +391,90 @@ describe("Azure Monitor offline delivery", () => {
     }
   });
 
+  it("replays a new save when its timer fires during a pending adopted send", async () => {
+    try {
+      const storage = new MemoryStorage();
+      vi.stubGlobal("localStorage", storage);
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      const prefix = crypto.randomUUID();
+      const originalFetch = stubFetch(hang);
+      const original = offlineClient(prefix);
+      const delivery = exportAsync(original, [envelope("adopted")]);
+      await vi.waitFor(() => expect(originalFetch).toHaveBeenCalledOnce());
+
+      const getItem = storage.getItem.bind(storage);
+      const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
+        if (key.endsWith("|cooldown")) throw new DOMException("Access denied", "SecurityError");
+        return getItem(key);
+      });
+      hidePage();
+      loadPage();
+      const fetch = stubFetch().mockImplementationOnce(hang);
+      const replacement = offlineClient(prefix);
+      restorePage();
+      await replacement.forceFlush();
+      expect(fetch).not.toHaveBeenCalled();
+
+      read.mockRestore();
+      const replay = replacement.forceFlush();
+      await vi.waitFor(() => expect(sentNames(fetch)).toEqual([["adopted"]]));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      online.mockReturnValueOnce(false);
+      expect(await exportAsync(replacement, [envelope("new save")])).toMatchObject({
+        code: ExportResultCode.SUCCESS,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      vi.useRealTimers();
+      expect(sentNames(fetch)).toEqual([["adopted"]]);
+      settleHanging(200);
+      await Promise.all([delivery, replay]);
+      expect(sentNames(fetch)).toEqual([["adopted"], ["new save"]]);
+    } finally {
+      settleHanging(200);
+      vi.useRealTimers();
+    }
+  });
+
+  it("replays a ready batch behind ten batches claimed by other clients", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    const prefix = crypto.randomUUID();
+    const namespace = `${TEST_INSTRUMENTATION_KEY}|${endpoint}`;
+    const store = new OfflineStore(namespace, {
+      enabled: true,
+      storageKeyPrefix: prefix,
+      providers: [StorageProviders.LocalStorage],
+    });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const locks: Promise<unknown>[] = [];
+    try {
+      for (let i = 0; i < 10; i++) {
+        const id = await store.add(JSON.stringify([envelope(`claimed ${i}`)]));
+        const name = `opentelemetry-offline|${JSON.stringify([prefix, namespace])}|batch|${id}`;
+        await new Promise<void>((resolve) => {
+          locks.push(
+            navigator.locks.request(name, () => {
+              resolve();
+              return held;
+            }),
+          );
+        });
+      }
+      clock.mockReturnValue(now + 1);
+      await store.add(JSON.stringify([envelope("ready behind claims")]));
+      const fetch = stubFetch();
+      await offlineClient(prefix).forceFlush();
+      expect(sentNames(fetch)).toEqual([["ready behind claims"]]);
+    } finally {
+      release();
+      await Promise.all(locks);
+    }
+  });
+
   it("does not evict a claimed batch under storage pressure", async () => {
     vi.stubGlobal("localStorage", new MemoryStorage());
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
