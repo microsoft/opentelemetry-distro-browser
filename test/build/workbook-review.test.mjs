@@ -45,7 +45,7 @@ test("rejects unexpected link targets inside a group", (t) => {
 
 test("rejects a visualization the workbook does not use", (t) => {
   const result = checkFixture(t, (items) => {
-    const query = items.find((item) => item.name === "lcp-target");
+    const query = items.find((item) => item.name === "vital-targets");
     query.content.visualization = "piechart";
   });
   assert.equal(result.status, 1, result.stderr);
