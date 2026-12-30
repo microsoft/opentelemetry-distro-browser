@@ -9,6 +9,7 @@ import {
 import { createSession } from "./session/createSession.js";
 import { snapshotSdkStatsOptions } from "./exporter/customerSdkStats.js";
 import { snapshotHttpXHROverride } from "./exporter/httpXHROverride.js";
+import { normalizeCorsPolicy } from "./exporter/requestSettings.js";
 import { createKeyValueStorage } from "./storage/keyValueStorage.js";
 import { createSessionBufferStorage, sessionBufferStorage } from "./exporter/sessionBuffer.js";
 import { createCookieUserContext } from "./user/createCookieUserContext.js";
@@ -229,7 +230,13 @@ export async function useMicrosoftOpenTelemetry(
       ...((sessionExpirationMs !== undefined || Object.hasOwn(options, "sessionExpirationMs")) && {
         sessionExpirationMs,
       }),
-      azureMonitor: { disableBeacon: azureMonitor?.disableBeacon },
+      azureMonitor: {
+        disableBeacon: azureMonitor?.disableBeacon,
+        corsPolicy: normalizeCorsPolicy(azureMonitor?.corsPolicy),
+        customHeaders: azureMonitor?.customHeaders,
+        httpXHROverride: azureMonitor?.httpXHROverride,
+        alwaysUseXhrOverride: azureMonitor?.alwaysUseXhrOverride === true,
+      },
     },
     () => {
       instrumentationRegistry?.check();
@@ -237,6 +244,10 @@ export async function useMicrosoftOpenTelemetry(
     },
     (next) => instrumentationRegistry?.setNetworkGates(next),
     samplingPercentage !== undefined || Object.hasOwn(options, "samplingPercentage"),
+    // Surface deferred header errors only if an Azure Monitor exporter is constructed.
+    !!azureMonitor &&
+      (typeof azureMonitor.connectionString !== "string" ||
+        (options.spanProcessors?.length === 0 && options.logRecordProcessors?.length === 0)),
   );
   const redactedQueryParams: readonly string[] = [
     ...DEFAULT_QUERY_STRINGS_TO_REDACT,
@@ -558,7 +569,7 @@ export async function useMicrosoftOpenTelemetry(
         logRecordProcessors?.length !== 0,
         readSamplingPercentage,
         azureMonitorExporters,
-        () => configuration.snapshot().azureMonitor.disableBeacon,
+        () => configuration.snapshot().azureMonitor,
       );
       stopAzureMonitorStartup = stop;
       startAzureMonitorDiagnostics = startDiagnostics;

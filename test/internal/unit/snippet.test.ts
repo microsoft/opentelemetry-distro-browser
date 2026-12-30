@@ -325,9 +325,21 @@ const pageViewDataFields = (
 const diagnosticFieldsAreConsoleOnly = (
   field: keyof NonNullable<SdkLoaderConfig["diagnostics"]>,
 ): "consoleLogLevel" => field;
+const azureMonitorRequestSettings = (
+  options: Pick<
+    Required<AzureMonitorOptions>,
+    "disableBeacon" | "customHeaders" | "corsPolicy" | "alwaysUseXhrOverride"
+  >,
+): Required<NonNullable<SdkLoaderConfig["azureMonitor"]>> => options;
 void snippetOptionsMatchTheDistribution;
 void pageViewDataFields;
 void diagnosticFieldsAreConsoleOnly;
+void azureMonitorRequestSettings;
+const azureMonitorTransportOverrideExcluded: NonNullable<SdkLoaderConfig["azureMonitor"]> = {
+  // @ts-expect-error Programmatic transport overrides are intentionally npm-only.
+  httpXHROverride: undefined,
+};
+void azureMonitorTransportOverrideExcluded;
 const instrumentationNamesMatch = (
   name: Exclude<keyof InstrumentationOptions, "dependencies" | "clickAnalytics">,
 ): SdkLoaderInstrumentationName => name;
@@ -341,7 +353,12 @@ const configuredOptions = {
   samplingPercentage: 25,
   diagnostics: { consoleLogLevel: DiagLogLevel.DEBUG },
   redactQueryParams: ["tenant_secret"],
-  azureMonitor: { disableBeacon: true },
+  azureMonitor: {
+    disableBeacon: true,
+    corsPolicy: "same-site",
+    customHeaders: [{ header: "X-Test-Context", value: "shop" }],
+    alwaysUseXhrOverride: false,
+  },
   session: { enabled: true, persist: false, inactivityTimeout: 60, maxDuration: 600 },
   userContext: { enabled: false },
   storage: { enabled: false, namePrefix: "shop-" },
@@ -645,7 +662,13 @@ it("passes configured options to the bundle", async () => {
       samplingPercentage: 25,
       diagnostics: configuredOptions.diagnostics,
       redactQueryParams: configuredOptions.redactQueryParams,
-      azureMonitor: { connectionString: "InstrumentationKey=test", disableBeacon: true },
+      azureMonitor: {
+        connectionString: "InstrumentationKey=test",
+        disableBeacon: true,
+        corsPolicy: "same-site",
+        customHeaders: [{ header: "X-Test-Context", value: "shop" }],
+        alwaysUseXhrOverride: false,
+      },
       session: configuredOptions.session,
       userContext: configuredOptions.userContext,
       storage: configuredOptions.storage,
@@ -683,14 +706,137 @@ it.each([true, false])("serializes page visit time opt-in unchanged as %s", asyn
   }
 });
 
-it("keeps the connection string when azureMonitor is configured", () => {
+it("keeps the root connection string and omits unknown Azure Monitor data keys", () => {
   const generated = getSdkLoaderScript({
     src: "https://example.test/sdk.js",
     connectionString: "connection",
-    azureMonitor: { connectionString: "other" } as SdkLoaderConfig["azureMonitor"],
+    azureMonitor: {
+      connectionString: "other",
+      corsPolcy: "same-site",
+    } as SdkLoaderConfig["azureMonitor"],
   });
 
   expect(generated).toContain('"cfg":{"azureMonitor":{"connectionString":"connection"}}');
+});
+
+it("serializes azureMonitor request settings from one snapshot", async () => {
+  const azureMonitor = Object.defineProperties(
+    {},
+    {
+      corsPolicy: { value: "cross-origin" },
+      alwaysUseXhrOverride: { value: true },
+      customHeaders: {
+        value: [{ header: "X-Test-Context", value: "first" }],
+      },
+    },
+  );
+  const src = createBundleUrl("return Promise.resolve({})");
+  const { inlineScript, initialization } = executeLoader({
+    src,
+    connectionString: "InstrumentationKey=test",
+    azureMonitor,
+  });
+  try {
+    await initialization;
+    expect(loaderWindow.snippetOptions).toMatchObject({
+      azureMonitor: {
+        connectionString: "InstrumentationKey=test",
+        corsPolicy: "cross-origin",
+        alwaysUseXhrOverride: true,
+        customHeaders: [{ header: "X-Test-Context", value: "first" }],
+      },
+    });
+  } finally {
+    inlineScript.remove();
+    removeLoadedScript(src);
+    URL.revokeObjectURL(src);
+  }
+});
+
+it("rejects request-setting accessors without invoking getters", () => {
+  const getter = vi.fn(() => [{ header: "X-Test", value: "value" }]);
+  const azureMonitor = Object.defineProperty({}, "customHeaders", { get: getter });
+  expect(() => getSdkLoaderScript({ connectionString: "connection", azureMonitor })).toThrow(
+    "data property",
+  );
+  expect(getter).not.toHaveBeenCalled();
+});
+
+it("escapes configured request headers in an inline loader", () => {
+  const generated = getSdkLoaderScript({
+    connectionString: "connection",
+    azureMonitor: {
+      customHeaders: [{ header: "X-Route", value: "</script>" }],
+    },
+  });
+  expect(generated).not.toContain("</script>");
+  expect(generated).toContain("\\u003c/script\\u003e");
+});
+
+it("rejects header entry accessors before serialization", () => {
+  const getter = vi.fn(() => "X-Test");
+  const entry = Object.defineProperty({ value: "value" }, "header", { get: getter });
+  const array = Object.defineProperty([], "0", { get: getter });
+  for (const customHeaders of [[entry], array]) {
+    expect(() =>
+      getSdkLoaderScript({
+        connectionString: "connection",
+        azureMonitor: { customHeaders } as unknown as SdkLoaderConfig["azureMonitor"],
+      }),
+    ).toThrow("data property");
+  }
+  expect(getter).not.toHaveBeenCalled();
+});
+
+it.each([
+  { customHeaders: [{ header: "bad header", value: "ok" }] },
+  { customHeaders: [{ header: "X-Test-Context", value: "line\nbreak" }] },
+  { customHeaders: [{ header: "X-Test-Context" }] },
+  { customHeaders: [{ header: 1, value: "ok" }] },
+  { customHeaders: true },
+  {
+    customHeaders: [
+      {
+        value: "ok",
+        get header() {
+          return "X-Test-Context";
+        },
+      },
+    ],
+  },
+])("rejects malformed customHeaders in loader settings: %j", (azureMonitor) => {
+  expect(() =>
+    getSdkLoaderScript({
+      connectionString: "connection",
+      azureMonitor: azureMonitor as SdkLoaderConfig["azureMonitor"],
+    }),
+  ).toThrow(TypeError);
+});
+
+it.each([
+  { corsPolicy: "cross-site" },
+  { alwaysUseXhrOverride: 1 },
+  { alwaysUseXhrOverride: "false" },
+])("rejects malformed request-setting fields in azureMonitor: %j", (azureMonitor) => {
+  expect(() =>
+    getSdkLoaderScript({
+      connectionString: "connection",
+      azureMonitor: azureMonitor as SdkLoaderConfig["azureMonitor"],
+    }),
+  ).toThrow(TypeError);
+});
+
+it.each([
+  { httpXHROverride: undefined },
+  { httpXHROverride: {} },
+  { httpXHROverride: { sendPOST: () => undefined } },
+])("rejects npm-only httpXHROverride in snippet loader config: %j", (azureMonitor) => {
+  expect(() =>
+    getSdkLoaderScript({
+      connectionString: "connection",
+      azureMonitor: azureMonitor as SdkLoaderConfig["azureMonitor"],
+    }),
+  ).toThrow("SdkLoaderConfig.azureMonitor.httpXHROverride must be omitted (npm-only).");
 });
 
 it.each([
@@ -853,6 +999,11 @@ it.each([
   [
     "instrumentationOptions.errors.enabled",
     { instrumentationOptions: { errors: { enabled: "true" } } },
+    "a boolean when provided",
+  ],
+  [
+    "azureMonitor.alwaysUseXhrOverride",
+    { azureMonitor: { alwaysUseXhrOverride: "true" } },
     "a boolean when provided",
   ],
 ])("rejects invalid nested field %s %#", (field, options, expected) => {

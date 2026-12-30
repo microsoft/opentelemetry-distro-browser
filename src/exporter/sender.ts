@@ -35,6 +35,11 @@ import {
   type IPayloadData,
   type IXHROverride,
 } from "./httpXHROverride.js";
+import {
+  normalizeCorsPolicy,
+  normalizeCustomHeaders,
+  type IngestionRequestSettings,
+} from "./requestSettings.js";
 
 const trustedIngestionHostSuffixGroups = [
   [
@@ -54,6 +59,7 @@ export interface SenderOptions {
   readonly customHeaders?: readonly { readonly header: string; readonly value: string }[];
   readonly httpXHROverride?: IXHROverride;
   readonly alwaysUseXhrOverride?: boolean;
+  readonly readRequestSettings?: () => IngestionRequestSettings;
   readonly fetch?: typeof globalThis.fetch;
   readonly sendBeacon?: typeof globalThis.navigator.sendBeacon;
   readonly disableBeacon?: boolean | (() => boolean);
@@ -110,11 +116,9 @@ type TransportResponse = Pick<Response, "status" | "headers" | "text"> &
 export class Sender {
   #endpoint: string;
   #compress: boolean;
-  readonly #corsPolicy: SenderOptions["corsPolicy"];
-  readonly #headers: Record<string, string>;
+  readonly #requestSettings: IngestionRequestSettings;
+  readonly #readRequestSettings: (() => IngestionRequestSettings) | undefined;
   readonly #fetch: typeof globalThis.fetch | undefined;
-  readonly #override: IXHROverride | undefined;
-  readonly #alwaysUseOverride: boolean;
   readonly #sendBeacon: typeof globalThis.navigator.sendBeacon | undefined;
   readonly #disableBeacon: boolean | (() => boolean);
   readonly #maxPayloadSize: number | undefined;
@@ -128,24 +132,17 @@ export class Sender {
   public constructor(options: SenderOptions) {
     this.#endpoint = options.endpoint;
     this.#compress = isTrustedIngestionEndpoint(options.endpoint);
-    const corsPolicy = options.corsPolicy;
-    this.#corsPolicy =
-      corsPolicy === "same-origin" || corsPolicy === "same-site" || corsPolicy === "cross-origin"
-        ? corsPolicy
-        : undefined;
-    const headers = new Headers();
-    for (const { header, value } of options.customHeaders ?? []) {
-      if (typeof header !== "string" || typeof value !== "string") {
-        throw new TypeError("Custom header names and values must be strings.");
-      }
-      headers.set(header, value);
-    }
-    headers.delete("content-type");
-    headers.delete("content-encoding");
-    this.#headers = Object.fromEntries(headers);
+    this.#requestSettings = options.readRequestSettings?.() ?? {
+      disableBeacon: false,
+      corsPolicy: normalizeCorsPolicy(options.corsPolicy),
+      customHeaders: normalizeCustomHeaders(options.customHeaders ?? []),
+      httpXHROverride: snapshotHttpXHROverride(options.httpXHROverride),
+      alwaysUseXhrOverride: options.alwaysUseXhrOverride === true,
+    };
+    if (this.#requestSettings.customHeaders === null)
+      throw new TypeError("Invalid startup custom headers.");
+    this.#readRequestSettings = options.readRequestSettings;
     this.#fetch = options.fetch ?? globalThis.fetch?.bind(globalThis);
-    this.#override = snapshotHttpXHROverride(options.httpXHROverride);
-    this.#alwaysUseOverride = options.alwaysUseXhrOverride === true;
     this.#sendBeacon =
       options.sendBeacon ?? globalThis.navigator?.sendBeacon?.bind(globalThis.navigator);
     this.#disableBeacon = options.disableBeacon ?? false;
@@ -388,17 +385,18 @@ export class Sender {
     let releaseAttempt: (() => void) | undefined;
     let transport: Promise<unknown> | undefined;
     const unloading = request.unloading === true;
+    const settings = this.#readRequestSettings?.() ?? this.#requestSettings;
     const fetch = this.#fetch;
     const useOverride =
-      !!this.#override &&
-      (this.#alwaysUseOverride ||
+      !!settings.httpXHROverride &&
+      (settings.alwaysUseXhrOverride ||
         (!this.#fetch &&
           (!unloading ||
             !this.#sendBeacon ||
             (typeof this.#disableBeacon === "function"
               ? this.#disableBeacon()
               : this.#disableBeacon))));
-    const override = useOverride ? this.#override : undefined;
+    const override = useOverride ? settings.httpXHROverride : undefined;
     if (!override && !fetch) {
       if (unloading) return this.#sendWithBeacon(request);
       throw new Error("Fetch is unavailable and no custom transport is configured.");
@@ -434,8 +432,8 @@ export class Sender {
           response = await withAbort(
             context.with(suppressTracing(context.active()), () => {
               const headers = {
-                ...(this.#corsPolicy
-                  ? { "x-set-cross-origin-resource-policy": this.#corsPolicy }
+                ...(settings.corsPolicy
+                  ? { "x-set-cross-origin-resource-policy": settings.corsPolicy }
                   : {}),
                 // Match AIJS's exact legacy exclusions, not the broader gzip host allowlist.
                 ...([
@@ -444,7 +442,7 @@ export class Sender {
                   "https://dc-int.services.visualstudio.com/v2/track",
                 ].includes(endpoint.toLowerCase())
                   ? {}
-                  : this.#headers),
+                  : settings.customHeaders),
                 "content-type": request.contentType,
                 ...(payload === undefined ? {} : { "content-encoding": "gzip" }),
               };

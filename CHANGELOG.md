@@ -42,12 +42,15 @@ All notable changes to this package are documented in this file.
 
 ### Added
 
-- Add startup-only `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
+- Support runtime updates to Azure Monitor request settings through `updateCfg` in the distribution.
+  The generated loader accepts data-only custom headers, CORP policy, and the override selection
+  flag. Transport callbacks remain programmatic, and standalone exporter settings remain startup-only.
+- Add `azureMonitor.httpXHROverride.sendPOST` and `alwaysUseXhrOverride` for
   Application Insights JS-compatible custom ingestion transports in the distribution and
   standalone Azure Monitor exporters.
 - Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet)
   that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
-- Add startup-only `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource
+- Add `azureMonitor.corsPolicy` to request an ingestion response's Cross-Origin Resource
   Policy through `X-Set-Cross-Origin-Resource-Policy`, without changing Fetch mode or credentials.
 - Support startup-only Application Insights cookie naming through `namePrefix`,
   `userCookiePostfix` and `sessionCookiePostfix`, including the generated loader. Preserve
@@ -65,7 +68,7 @@ All notable changes to this package are documented in this file.
   to `INFO` and `NONE`. Explicit diagnostic processors stay isolated from application telemetry;
   the first initialization selects settings and the last handle shuts down diagnostic export for
   the rest of the page. The loader accepts only `diagnostics.consoleLogLevel`.
-- Add startup-only `azureMonitor.customHeaders` for Azure Monitor ingestion requests from the
+- Add `azureMonitor.customHeaders` for Azure Monitor ingestion requests from the
   distribution and standalone exporters. Preserve Application Insights JS legacy-endpoint
   exclusions; Beacon fallback does not carry custom headers.
 - Continue server-provided W3C trace context from HTML meta tags or navigation `Server-Timing`

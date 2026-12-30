@@ -14,6 +14,10 @@ import {
   createRuntimeConfiguration,
   type MicrosoftOpenTelemetryBrowserConfigurationUpdate,
 } from "../../../src/configuration/runtimeConfiguration.js";
+import {
+  snapshotHttpXHROverride,
+  type SendPOSTFunction,
+} from "../../../src/exporter/httpXHROverride.js";
 
 const invalid = (value: unknown) => value as MicrosoftOpenTelemetryBrowserConfigurationUpdate;
 type RuntimeSnapshot = ReturnType<ReturnType<typeof createRuntimeConfiguration>["snapshot"]>;
@@ -710,6 +714,330 @@ describe("unload beacon configuration", () => {
     await expect(replacement).rejects.toThrow("stopped");
     await expect(controller.updateCfg(patch)).rejects.toThrow("stopped");
     expect(controller.snapshot()).toBe(original);
+  });
+});
+
+describe("request settings runtime configuration", () => {
+  it("detaches queued arrays, entries and methods and recognizes equivalent headers", async () => {
+    const { controller } = create();
+    const headers = [{ header: "X-Route", value: "captured" }];
+    const sendPOST = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+    const override = { sendPOST };
+    const queued = controller.updateCfg({
+      azureMonitor: { customHeaders: headers, httpXHROverride: override },
+    });
+    headers[0].value = "mutated";
+    headers.push({ header: "X-Late", value: "ignored" });
+    override.sendPOST = vi.fn();
+    await queued;
+    expect(controller.snapshot().azureMonitor.customHeaders).toEqual({ "x-route": "captured" });
+    controller
+      .snapshot()
+      .azureMonitor.httpXHROverride!.sendPOST(
+        { urlString: "https://example.test", data: "" },
+        () => {},
+      );
+    expect(sendPOST).toHaveBeenCalledOnce();
+    const previous = controller.snapshot();
+    expect(
+      await controller.updateCfg({
+        azureMonitor: { customHeaders: [{ header: "x-route", value: " captured " }] },
+      }),
+    ).toEqual({ revision: 1, changedPaths: [] });
+    expect(controller.snapshot()).toBe(previous);
+  });
+
+  it.each([
+    { customHeaders: null },
+    { customHeaders: [{}] },
+    { customHeaders: [{ header: "bad name", value: "value" }] },
+    { customHeaders: [{ header: "X-Test", value: "line\nbreak" }] },
+    { customHeaders: [undefined] },
+    { httpXHROverride: null },
+    { alwaysUseXhrOverride: null },
+    { corsPolicy: null },
+  ])("rejects malformed HTTP request settings atomically: %j", async (azureMonitor) => {
+    const { controller } = create();
+    const previous = controller.snapshot();
+    await expect(
+      controller.updateCfg(invalid({ azureMonitor, samplingPercentage: 25 })),
+    ).rejects.toThrow();
+    expect(controller.snapshot()).toBe(previous);
+  });
+
+  it("rejects header entry and array accessors without evaluating them", async () => {
+    const getter = vi.fn(() => "X-Test");
+    const entry = Object.defineProperty({ value: "value" }, "header", { get: getter });
+    const array = Object.defineProperty([], "0", { get: getter });
+    const { controller } = create();
+    for (const customHeaders of [[entry], array]) {
+      await expect(
+        controller.updateCfg(invalid({ azureMonitor: { customHeaders } })),
+      ).rejects.toThrow("data propert");
+    }
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it("captures, normalizes and resets all supported request settings", async () => {
+    const { controller } = create();
+    const override = {
+      kind: "transport",
+      sendPOST(
+        this: { kind: string },
+        _payload: unknown,
+        complete: (status: number, headers: Record<string, string>) => void,
+      ) {
+        complete(this.kind.length > 0 ? 200 : 500, {});
+      },
+    };
+
+    expect(await controller.updateCfg({ azureMonitor: {} })).toEqual({
+      revision: 0,
+      changedPaths: [],
+    });
+
+    expect(
+      await controller.updateCfg({
+        azureMonitor: {
+          disableBeacon: true,
+          corsPolicy: "same-site",
+          customHeaders: [
+            { header: "X-Route", value: "  first  " },
+            { header: "x-route", value: "captured" },
+            { header: "content-type", value: "application/json" },
+            { header: "Content-Encoding", value: "gzip" },
+            { header: "X-Extra", value: "value" },
+          ],
+          httpXHROverride: override,
+          alwaysUseXhrOverride: true,
+        },
+      }),
+    ).toEqual({
+      revision: 1,
+      changedPaths: [
+        "azureMonitor.disableBeacon",
+        "azureMonitor.corsPolicy",
+        "azureMonitor.customHeaders",
+        "azureMonitor.httpXHROverride",
+        "azureMonitor.alwaysUseXhrOverride",
+      ],
+    });
+
+    const configured = controller.snapshot().azureMonitor;
+    expect(configured).toMatchObject({
+      disableBeacon: true,
+      corsPolicy: "same-site",
+      customHeaders: { "x-route": "captured", "x-extra": "value" },
+      alwaysUseXhrOverride: true,
+    });
+    expect(configured.httpXHROverride).toBe(snapshotHttpXHROverride(override));
+    expect(Object.isFrozen(configured.customHeaders)).toBe(true);
+    expect(() => Object.assign(configured.customHeaders!, { "x-extra": "changed" })).toThrow();
+
+    expect(await controller.updateCfg({ azureMonitor: {} })).toEqual({
+      revision: 1,
+      changedPaths: [],
+    });
+    expect(await controller.updateCfg({ azureMonitor: undefined })).toEqual({
+      revision: 2,
+      changedPaths: [
+        "azureMonitor.disableBeacon",
+        "azureMonitor.corsPolicy",
+        "azureMonitor.customHeaders",
+        "azureMonitor.httpXHROverride",
+        "azureMonitor.alwaysUseXhrOverride",
+      ],
+    });
+    expect(controller.snapshot().azureMonitor).toEqual({ disableBeacon: false });
+    expect(Object.hasOwn(controller.snapshot().azureMonitor, "corsPolicy")).toBe(false);
+    expect(Object.hasOwn(controller.snapshot().azureMonitor, "customHeaders")).toBe(false);
+    expect(Object.hasOwn(controller.snapshot().azureMonitor, "httpXHROverride")).toBe(false);
+    expect(Object.hasOwn(controller.snapshot().azureMonitor, "alwaysUseXhrOverride")).toBe(false);
+
+    expect(
+      await controller.updateCfg({
+        azureMonitor: { customHeaders: [{ header: "X-Only", value: "present" }] },
+      }),
+    ).toEqual({
+      revision: 3,
+      changedPaths: ["azureMonitor.customHeaders"],
+    });
+    expect(await controller.updateCfg({ azureMonitor: { customHeaders: [] } })).toEqual({
+      revision: 4,
+      changedPaths: ["azureMonitor.customHeaders"],
+    });
+
+    await controller.updateCfg({
+      azureMonitor: { customHeaders: [{ header: "X-Only", value: "present" }] },
+    });
+    expect(await controller.updateCfg({ azureMonitor: { customHeaders: undefined } })).toEqual({
+      revision: 6,
+      changedPaths: ["azureMonitor.customHeaders"],
+    });
+    expect(controller.snapshot().azureMonitor).toMatchObject({
+      disableBeacon: false,
+    });
+    expect(Object.hasOwn(controller.snapshot().azureMonitor, "customHeaders")).toBe(false);
+  });
+
+  it("uses mergeExisting false to reset all runtime fields to defaults", async () => {
+    const { controller } = create();
+    await controller.updateCfg({
+      samplingPercentage: 25,
+      session: { inactivityTimeout: 10, maxDuration: 20 },
+      disableFetchTracking: true,
+      disableAjaxTracking: true,
+      azureMonitor: {
+        disableBeacon: true,
+        corsPolicy: "cross-origin",
+        customHeaders: [{ header: "X-Merge", value: "one" }],
+        httpXHROverride: { sendPOST: (_payload, complete) => complete(200, {}) },
+        alwaysUseXhrOverride: true,
+      },
+    });
+
+    expect(await controller.updateCfg({}, false)).toEqual({
+      revision: 2,
+      changedPaths: [
+        "samplingPercentage",
+        "session.inactivityTimeout",
+        "session.maxDuration",
+        "azureMonitor.disableBeacon",
+        "azureMonitor.corsPolicy",
+        "azureMonitor.customHeaders",
+        "azureMonitor.httpXHROverride",
+        "azureMonitor.alwaysUseXhrOverride",
+        "disableFetchTracking",
+        "disableAjaxTracking",
+      ],
+    });
+    expect(controller.snapshot()).toEqual({
+      disableFetchTracking: false,
+      disableAjaxTracking: false,
+      samplingPercentage: undefined,
+      session: { inactivityTimeout: 1800, maxDuration: 86400 },
+      azureMonitor: { disableBeacon: false },
+    });
+  });
+
+  it("captures override receiver and keeps cached snapshot identity until method changes", async () => {
+    class Transport {
+      public calls: string[] = [];
+      public tag = "initial";
+
+      sendPOST(
+        _payload: unknown,
+        complete: (status: number, headers: Record<string, string>) => void,
+      ) {
+        this.calls.push(this.tag);
+        complete(200, {});
+      }
+    }
+
+    const { controller } = create();
+    const transport = new Transport();
+    await controller.updateCfg({ azureMonitor: { httpXHROverride: transport } });
+    const first = controller.snapshot().azureMonitor.httpXHROverride;
+    const firstSnapshot = snapshotHttpXHROverride(transport);
+    expect(first).toBe(firstSnapshot);
+
+    transport.tag = "captured receiver";
+    first!.sendPOST({ urlString: "https://example.test", data: "" }, () => {});
+    expect(transport.calls).toEqual(["captured receiver"]);
+
+    expect(await controller.updateCfg({ azureMonitor: { httpXHROverride: transport } })).toEqual({
+      revision: 1,
+      changedPaths: [],
+    });
+    expect(controller.snapshot().azureMonitor.httpXHROverride).toBe(first);
+
+    transport.sendPOST = (
+      _payload: unknown,
+      complete: (status: number, headers: Record<string, string>) => void,
+    ) => complete(200, {});
+    expect(await controller.updateCfg({ azureMonitor: { httpXHROverride: transport } })).toEqual({
+      revision: 2,
+      changedPaths: ["azureMonitor.httpXHROverride"],
+    });
+    expect(controller.snapshot().azureMonitor.httpXHROverride).not.toBe(first);
+  });
+
+  it("accepts class data-method overrides and rejects accessor-based override inputs", async () => {
+    class GoodTransport {
+      sendPOST(
+        _payload: unknown,
+        complete: (status: number, headers: Record<string, string>) => void,
+      ) {
+        complete(200, {});
+      }
+    }
+    class GetterTransport {
+      get sendPOST() {
+        throw new Error("must not run");
+      }
+    }
+
+    const getter = vi.fn(() => () => {});
+    const ownAccessor = Object.defineProperty({}, "sendPOST", { get: getter });
+    const { controller } = create();
+    expect(
+      await controller.updateCfg({ azureMonitor: { httpXHROverride: new GoodTransport() } }),
+    ).toEqual({
+      revision: 1,
+      changedPaths: ["azureMonitor.httpXHROverride"],
+    });
+    await expect(
+      controller.updateCfg(invalid({ azureMonitor: { httpXHROverride: ownAccessor } })),
+    ).rejects.toThrow("sendPOST must be a function data property");
+    await expect(
+      controller.updateCfg(invalid({ azureMonitor: { httpXHROverride: new GetterTransport() } })),
+    ).rejects.toThrow("sendPOST must be a function data property");
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed request-setting patches atomically before queueing", async () => {
+    const { controller } = create({ samplingPercentage: 50 });
+    const original = controller.snapshot();
+    const headersGetter = vi.fn(() => [{ header: "x", value: "y" }]);
+    const azureMonitorAccessor = Object.defineProperty({}, "customHeaders", {
+      get: headersGetter,
+    });
+
+    for (const patch of [
+      invalid({ azureMonitor: { customHeaders: [{ header: "x", value: 1 }] } }),
+      invalid({ azureMonitor: { corsPolicy: "invalid" } }),
+      invalid({ azureMonitor: { httpXHROverride: { sendPOST: true } } }),
+      invalid({ azureMonitor: { alwaysUseXhrOverride: "true" } }),
+      invalid({ samplingPercentage: 25, azureMonitor: { alwaysUseXhrOverride: "true" } }),
+      invalid({ azureMonitor: azureMonitorAccessor }),
+    ]) {
+      await expect(controller.updateCfg(patch)).rejects.toThrow();
+      expect(controller.snapshot()).toBe(original);
+    }
+    expect(headersGetter).not.toHaveBeenCalled();
+    expect(await controller.updateCfg({ samplingPercentage: 25 })).toEqual({
+      revision: 1,
+      changedPaths: ["samplingPercentage"],
+    });
+  });
+
+  it("rejects queued and future request-setting updates once stopped", async () => {
+    const { controller, stop } = create();
+    const original = controller.snapshot();
+    const pending = controller.updateCfg({ azureMonitor: { corsPolicy: "same-origin" } });
+    stop();
+    await expect(pending).rejects.toThrow("stopped");
+    await expect(controller.updateCfg({ azureMonitor: { disableBeacon: true } })).rejects.toThrow(
+      "stopped",
+    );
+    expect(controller.snapshot()).toBe(original);
+  });
+
+  it("rejects request-setting paths in synchronized receive payloads", async () => {
+    const { controller } = create();
+    await expect(
+      controller.receive(invalid({ azureMonitor: { disableBeacon: true } }), () => true, new Set()),
+    ).rejects.toThrow("Unsupported configuration path: cfg.azureMonitor");
   });
 });
 

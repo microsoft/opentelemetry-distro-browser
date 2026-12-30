@@ -4,6 +4,7 @@
 import type { DiagLogLevel } from "@opentelemetry/api";
 import { OPENTELEMETRY_BROWSER_VERSION } from "./shared/constants.js";
 import { resolveCookieNames } from "./storage/cookieNaming.js";
+import { normalizeCustomHeaders as validateCustomHeaders } from "./exporter/requestSettings.js";
 
 declare const DEFAULT_CDN_INTEGRITY: string;
 
@@ -66,6 +67,15 @@ export interface SdkLoaderConfig {
   readonly azureMonitor?: {
     /** Same as `AzureMonitorOptions.disableBeacon`. */
     readonly disableBeacon?: boolean;
+    /** Same as `AzureMonitorOptions.customHeaders`. */
+    readonly customHeaders?: readonly {
+      readonly header: string;
+      readonly value: string;
+    }[];
+    /** Same as `AzureMonitorOptions.corsPolicy`. */
+    readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
+    /** Same as `AzureMonitorOptions.alwaysUseXhrOverride`. */
+    readonly alwaysUseXhrOverride?: boolean;
   };
   /** Page-wide SDK diagnostics. Telemetry settings require direct SDK initialization. */
   readonly diagnostics?: {
@@ -235,7 +245,7 @@ const fieldKinds: Record<FieldKind, [(value: unknown) => boolean, string]> = {
 
 /** Typed fields of the nested options, validated so mistakes fail at generation time. */
 const optionFields: Record<string, Record<string, FieldKind>> = {
-  azureMonitor: { disableBeacon: "boolean" },
+  azureMonitor: { disableBeacon: "boolean", alwaysUseXhrOverride: "boolean" },
   session: {
     enabled: "boolean",
     persist: "boolean",
@@ -279,6 +289,55 @@ const isObject = (value: unknown): value is object => {
 
 const isPrimitive = (value: unknown): boolean =>
   typeof value === "string" || typeof value === "boolean" || Number.isFinite(value);
+
+const hasOwn = (value: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(value, key);
+
+const corsPolicies = ["same-origin", "same-site", "cross-origin"] as const;
+
+const snapshotOwnData = (value: object): Record<string, unknown> => {
+  const snapshot = Object.create(null) as Record<string, unknown>;
+  for (const key of Reflect.ownKeys(value)) {
+    check(
+      typeof key === "string" && key !== "__proto__",
+      "azureMonitor",
+      "a JSON object when provided",
+    );
+    const descriptor = Object.getOwnPropertyDescriptor(value, key) ?? {};
+    check(hasOwn(descriptor, "value"), `azureMonitor.${String(key)}`, "a plain data property");
+    snapshot[key as string] = descriptor.value as unknown;
+  }
+  return snapshot;
+};
+
+const normalizeCustomHeaders = (
+  value: unknown,
+): readonly { readonly header: string; readonly value: string }[] | undefined => {
+  if (value === undefined) return undefined;
+  check(Array.isArray(value), "azureMonitor.customHeaders", "an array when provided");
+  const normalized: { header: string; value: string }[] = [];
+  for (let index = 0; index < (value as unknown[]).length; index++) {
+    const path = `azureMonitor.customHeaders[${index}]`;
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    check(descriptor && hasOwn(descriptor, "value"), path, "a plain data property");
+    const item = descriptor?.value as unknown;
+    check(isObject(item), path, "an object with string header and value properties");
+    const header = snapshotOwnData(item as object);
+    check(
+      Object.keys(header).every((key) => key === "header" || key === "value"),
+      path,
+      "only header and value properties",
+    );
+    check(
+      typeof header.header === "string" && typeof header.value === "string",
+      path,
+      "string header and value properties",
+    );
+    normalized.push({ header: header.header as string, value: header.value as string });
+  }
+  validateCustomHeaders(normalized);
+  return normalized;
+};
 
 /**
  * Rejects values `JSON.stringify` would drop or alter, such as functions, regular expressions,
@@ -343,6 +402,25 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
   check(isNonEmptyString(config?.connectionString), "connectionString", "a non-empty string");
   const { samplingPercentage, azureMonitor, instrumentationOptions, resourceAttributes, storage } =
     config;
+  check(
+    azureMonitor === undefined || isObject(azureMonitor),
+    "azureMonitor",
+    "a JSON object when provided",
+  );
+  const azureMonitorSnapshot =
+    azureMonitor === undefined ? undefined : snapshotOwnData(azureMonitor);
+  check(
+    !azureMonitorSnapshot || !hasOwn(azureMonitorSnapshot, "httpXHROverride"),
+    "azureMonitor.httpXHROverride",
+    "omitted (npm-only)",
+  );
+  check(
+    !azureMonitorSnapshot || !hasOwn(azureMonitorSnapshot, "sdkStats"),
+    "azureMonitor.sdkStats",
+    "omitted (npm-only)",
+  );
+  const customHeaders = normalizeCustomHeaders(azureMonitorSnapshot?.customHeaders);
+  if (azureMonitorSnapshot) azureMonitorSnapshot.customHeaders = customHeaders;
   checkField(config.integrity, "integrity", "string");
   checkField(config.redactQueryParams, "redactQueryParams", "strings");
   check(
@@ -369,7 +447,12 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     "instrumentationOptions",
     "resourceAttributes",
   ]) {
-    const value = name === "storage" ? storage : config[name as keyof SdkLoaderConfig];
+    const value =
+      name === "storage"
+        ? storage
+        : name === "azureMonitor"
+          ? azureMonitorSnapshot
+          : config[name as keyof SdkLoaderConfig];
     check(
       value === undefined || (isObject(value) && isJson(value)),
       name,
@@ -380,9 +463,20 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     storage === undefined
       ? undefined
       : { enabled: storage.enabled, namePrefix: storage.namePrefix };
+  const corsPolicy = azureMonitorSnapshot?.corsPolicy;
+  check(
+    corsPolicy === undefined || corsPolicies.includes(corsPolicy as (typeof corsPolicies)[number]),
+    "azureMonitor.corsPolicy",
+    '"same-origin", "same-site" or "cross-origin" when provided',
+  );
   for (const [name, fields] of Object.entries(optionFields)) {
-    const value = (name === "storage" ? storageSnapshot : config[name as keyof SdkLoaderConfig]) as
-      Record<string, unknown> | undefined;
+    const value = (
+      name === "storage"
+        ? storageSnapshot
+        : name === "azureMonitor"
+          ? azureMonitorSnapshot
+          : config[name as keyof SdkLoaderConfig]
+    ) as Record<string, unknown> | undefined;
     for (const [field, kind] of Object.entries(fields)) {
       checkField(value?.[field], `${name}.${field}`, kind);
     }
@@ -391,11 +485,6 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
   resolveCookieNames(
     { namePrefix, userCookiePostfix, sessionCookiePostfix },
     storageSnapshot?.namePrefix,
-  );
-  check(
-    !azureMonitor || !("sdkStats" in azureMonitor),
-    "azureMonitor.sdkStats",
-    "omitted (npm-only)",
   );
   const { diagnostics } = config;
   check(
@@ -472,7 +561,13 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     crossOrigin: config.crossOrigin ?? "anonymous",
     integrity: config.integrity ?? (src === defaultSrc ? DEFAULT_CDN_INTEGRITY : undefined),
     cfg: {
-      azureMonitor: { ...azureMonitor, connectionString: config.connectionString },
+      azureMonitor: {
+        disableBeacon: azureMonitorSnapshot?.disableBeacon as boolean | undefined,
+        customHeaders,
+        corsPolicy: corsPolicy as (typeof corsPolicies)[number] | undefined,
+        alwaysUseXhrOverride: azureMonitorSnapshot?.alwaysUseXhrOverride as boolean | undefined,
+        connectionString: config.connectionString,
+      },
       samplingPercentage,
       diagnostics: diagnostics === undefined ? undefined : { consoleLogLevel },
       redactQueryParams: config.redactQueryParams,

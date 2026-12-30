@@ -11,7 +11,8 @@ import {
 import { AzureMonitorSamplingLogRecordProcessor } from "../samplingLogRecordProcessor.js";
 import { StartupQueue } from "../shared/startupQueue.js";
 import { CUSTOMER_SDK_STATS_ENABLED } from "../shared/buildFeatures.js";
-import { unloadBeaconPolicies, type AzureMonitorOptions } from "./base.js";
+import { ingestionRequestPolicies, type AzureMonitorOptions } from "./base.js";
+import type { IngestionRequestSettings } from "./requestSettings.js";
 import { AzureMonitorLogRecordExporter } from "./log.js";
 import { AzureMonitorSpanExporter } from "./trace.js";
 import { sessionBufferStorage } from "./sessionBuffer.js";
@@ -24,7 +25,7 @@ export function createAzureMonitorProcessors(
   logsEnabled: boolean,
   readSamplingPercentage: () => number | undefined,
   exporters: (AzureMonitorSpanExporter | AzureMonitorLogRecordExporter)[],
-  readDisableBeacon: () => boolean,
+  readRequestSettings: () => IngestionRequestSettings,
 ): {
   span?: SpanProcessor;
   log?: LogRecordProcessor;
@@ -35,7 +36,7 @@ export function createAzureMonitorProcessors(
   let log: AzureMonitorSamplingLogRecordProcessor | undefined;
   function initialize(connectionString: string): void {
     const resolved = { ...options, connectionString };
-    unloadBeaconPolicies.set(resolved, readDisableBeacon);
+    ingestionRequestPolicies.set(resolved, readRequestSettings);
     // Storage policy is keyed by options identity; preserve it when resolving the destination.
     const storage = sessionBufferStorage.get(options);
     if (storage !== undefined) {

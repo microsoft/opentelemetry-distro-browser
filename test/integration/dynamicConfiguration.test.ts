@@ -8,6 +8,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { afterEach, beforeEach, expect, inject, it, vi } from "vitest";
 import {
   useMicrosoftOpenTelemetry,
+  type SendPOSTFunction,
   type MicrosoftOpenTelemetryBrowserConfigurationUpdate,
 } from "../../src/index.js";
 import { beginUnloading, endUnloading, isUnloading } from "../../src/exporter/common.js";
@@ -140,6 +141,40 @@ function emit(client: ReturnType<typeof clients>, name: string): void {
 
 const beaconConnectionString =
   "InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=https://beacon.example.test";
+
+it("keeps request updates instance-local and never creates an unconfigured destination", async () => {
+  const first = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+  const second = vi.fn<SendPOSTFunction>((_payload, complete) => complete(200, {}));
+  const options = {
+    connectionString: beaconConnectionString,
+    httpXHROverride: { sendPOST: first },
+    alwaysUseXhrOverride: true,
+  };
+  const owner = await start({ azureMonitor: options, storage: { enabled: false } });
+  const sibling = await start({ azureMonitor: options, storage: { enabled: false } });
+  const noDestination = await start();
+  const request = {
+    azureMonitor: {
+      customHeaders: [{ header: "X-Owner", value: "updated" }],
+      httpXHROverride: { sendPOST: second },
+      alwaysUseXhrOverride: true,
+    },
+  };
+  await owner.handle.updateCfg(request);
+  await noDestination.handle.updateCfg(request);
+  emit(owner.client, "owner");
+  emit(sibling.client, "sibling");
+  emit(noDestination.client, "custom-only");
+  await Promise.all([
+    owner.handle.forceFlush(),
+    sibling.handle.forceFlush(),
+    noDestination.handle.forceFlush(),
+  ]);
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(first).toHaveBeenCalledTimes(2);
+  for (const [payload] of second.mock.calls) expect(payload.headers?.["x-owner"]).toBe("updated");
+  for (const [payload] of first.mock.calls) expect(payload.headers).not.toHaveProperty("x-owner");
+});
 
 function mockBeaconTransport() {
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {

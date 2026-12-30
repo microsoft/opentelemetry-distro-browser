@@ -14,10 +14,11 @@ for API replacements, intentional exclusions and current gaps.
 
 Pass these options to `await useMicrosoftOpenTelemetry(options)`. Options are captured at startup;
 the [runtime update API](#runtime-configuration-updates) can change sampling, session lifetimes,
-Azure Monitor beacon fallback policy and registered fetch/XHR collection gates. The handle also
-supports [pause/resume for supported instrumentations](#runtime-instrumentation-controls). Other
-options remain startup-only. Importing the package has no initialization side effects. Initialize
-only in client-side code, before importing application code to instrument.
+Azure Monitor request settings, and registered fetch/XHR collection gates. Runtime updates to
+`corsPolicy`, `customHeaders`, `httpXHROverride`, and `alwaysUseXhrOverride` are **unreleased**.
+The handle also supports [pause/resume for supported instrumentations](#runtime-instrumentation-controls).
+Other options remain startup-only. Importing the package has no initialization side effects.
+Initialize only in client-side code, before importing application code to instrument.
 
 | Option                 | Type                                              | Default and behavior                                                                                                                                                                                                      |
 | ---------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -139,20 +140,22 @@ initialization do.
 
 ### Azure Monitor destination
 
-| Option                           | Type                                  | Default and behavior                                                                                                                                                                |
-| -------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `azureMonitor.connectionString`  | `string \| Promise<string>`, required | Application Insights connection string with a valid UUID `InstrumentationKey`. Supports explicit ingestion endpoints and cloud suffixes.                                            |
-| `azureMonitor.initTimeOut`       | `number`                              | `50000` ms. Maximum promise wait. Must be finite, nonnegative, and at most `2147483647`. Zero expires immediately.                                                                  |
-| `azureMonitor.initInMemoMaxSize` | `number`                              | `100` items. Maximum completed spans and emitted logs buffered together while waiting. Must be a nonnegative safe integer. Zero disables startup buffering.                         |
-| `azureMonitor.disableBeacon`     | `boolean`                             | `false`. Set to `true` to disable only the unload `sendBeacon` fallback. Keepalive fetch remains first; regular fetch is unaffected. This may reduce delivery when the page closes. |
+`corsPolicy`, `customHeaders`, `httpXHROverride`, and `alwaysUseXhrOverride` are **unreleased**
+startup options for the distribution and standalone exporters.
 
-At initialization, configure beacon fallback through `azureMonitor.disableBeacon`. The root
-`onunloadDisableBeacon` alias is supported only through `updateCfg`, not as an initialization or
-loader option. Both runtime spellings accept booleans or explicit `undefined`, restoring `false`;
-the startup native option remains an optional `boolean` for strict TypeScript consumers. Values
-are not coerced to booleans. Supplying both native and alias values in one runtime update is accepted
-only when their normalized values match. An explicitly supplied own `undefined` normalizes to
-`false` for this comparison. Conflicts reject the whole runtime update without partial changes.
+| Option                              | Type                                             | Default and behavior                                                                                                                                                                |
+| ----------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `azureMonitor.connectionString`     | `string \| Promise<string>`, required            | Application Insights connection string with a valid UUID `InstrumentationKey`. Supports explicit ingestion endpoints and cloud suffixes.                                            |
+| `azureMonitor.initTimeOut`          | `number`                                         | `50000` ms. Maximum promise wait. Must be finite, nonnegative, and at most `2147483647`. Zero expires immediately.                                                                  |
+| `azureMonitor.initInMemoMaxSize`    | `number`                                         | `100` items. Maximum completed spans and emitted logs buffered together while waiting. Must be a nonnegative safe integer. Zero disables startup buffering.                         |
+| `azureMonitor.corsPolicy`           | `"same-origin" \| "same-site" \| "cross-origin"` | Omitted: no `X-Set-Cross-Origin-Resource-Policy` request header. Runtime updates supported in the distribution; standalone exporters remain startup-only.                           |
+| `azureMonitor.customHeaders`        | `readonly { header: string; value: string }[]`   | Omitted: no extra ingestion headers. Runtime updates replace the entire list in the distribution; standalone exporters remain startup-only.                                         |
+| `azureMonitor.httpXHROverride`      | `IXHROverride`                                   | Omitted: use native transport selection. Runtime updates are supported in the distribution; standalone exporters remain startup-only.                                               |
+| `azureMonitor.alwaysUseXhrOverride` | `boolean`                                        | `false`. `true` forces a valid override for each attempt. Runtime updates are supported in the distribution; standalone exporters remain startup-only.                              |
+| `azureMonitor.disableBeacon`        | `boolean`                                        | `false`. Set to `true` to disable only the unload `sendBeacon` fallback. Keepalive fetch remains first; regular fetch is unaffected. This may reduce delivery when the page closes. |
+
+See [runtime configuration updates](#runtime-configuration-updates) for supported fields,
+validation, and resets. At startup, invalid `corsPolicy` or `httpXHROverride` values are ignored.
 
 Endpoints require HTTPS except for localhost or loopback IPs. Invalid endpoints warn and fall back
 to suffix-derived or public-cloud endpoints; an invalid/missing instrumentation key in a synchronous
@@ -164,10 +167,9 @@ public browser configuration, not secrets. Built-in Entra ID token authenticatio
 
 Set `azureMonitor.customHeaders: [{ header: "X-Telemetry-Route", value: "web" }]` to add headers
 to trace and log ingestion requests. The same option works on standalone Azure Monitor exporters.
-Headers are captured at startup, including while a connection string promise is pending; changing
-the original array or calling `updateCfg` does not update them. Header names are case-insensitive
-and the last duplicate wins. The SDK controls `Content-Type` and `Content-Encoding`, so custom
-values for those headers are ignored. Invalid header syntax fails destination initialization.
+Header names are case-insensitive and the last duplicate wins after normalization. The SDK controls
+`Content-Type` and `Content-Encoding`, so custom values for those headers are ignored. Invalid
+startup header syntax fails Azure Monitor exporter initialization.
 
 As in Application Insights JS, `customHeaders` are not added to these exact URLs, case-insensitively:
 `https://dc.services.visualstudio.com/v2/track`,
@@ -183,8 +185,9 @@ Custom headers apply to normal and keepalive Fetch requests, including retries. 
 still apply, and cross-origin endpoints must allow the headers in their CORS preflight response.
 `sendBeacon` cannot carry custom headers. If your endpoint requires them, set
 `azureMonitor.disableBeacon: true`; unload delivery can then fail when keepalive Fetch is unavailable.
-Headers do not apply to the separate SDK Stats reports or generated-loader failure reports, and the
-generated loader does not yet expose this option. Do not put secrets in browser configuration.
+Headers do not apply to the separate SDK Stats reports or generated-loader failure reports. The
+loader accepts data-only `azureMonitor.customHeaders` values (**unreleased**). Do not put secrets in browser
+configuration.
 
 #### Ingestion Cross-Origin Resource Policy
 
@@ -196,12 +199,13 @@ endpoint to set its response's `Cross-Origin-Resource-Policy`; it does not chang
 credentials, bypass CORS, or set a response header on its own.
 
 The value is captured at startup, including while a connection string promise is pending, and is
-not changed by `updateCfg`. It applies to normal, retry and keepalive Fetch requests, including the
-legacy URLs above. An explicit `customHeaders` entry for the same header takes precedence where
-custom headers are allowed. Cross-origin endpoints must allow this header in their CORS preflight
-response. Beacon cannot carry it; set `azureMonitor.disableBeacon: true` if your endpoint requires
-the header, with the same unload-delivery tradeoff described above. Separate SDK Stats requests do
-not receive it. The generated loader does not yet expose this option.
+also runtime-updateable in the distribution through `updateCfg` (**unreleased**). It applies to normal, retry and
+keepalive Fetch requests, including the legacy URLs above. An explicit `customHeaders` entry for
+the same header takes precedence where custom headers are allowed. Cross-origin endpoints must
+allow this header in their CORS preflight response. Beacon cannot carry it; set
+`azureMonitor.disableBeacon: true` if your endpoint requires the header, with the same
+unload-delivery tradeoff described above. Separate SDK Stats requests do not receive it. The
+loader accepts data-only `azureMonitor.corsPolicy` values (**unreleased**).
 
 #### Custom ingestion transport
 
@@ -248,10 +252,13 @@ never falls back to native Fetch or Beacon after that override fails. Omitted or
 are ignored, including when the force flag is set.
 
 The SDK captures the original `sendPOST` method, its receiver, and the force flag at startup,
-including while a connection string promise is pending. Replacing the method or original options
-does not update them; `updateCfg` does not accept these options. Mutable state used inside the
-application's transport remains application-owned. Separate SDK Stats requests and generated-loader
-failure reports retain their own native transports. The generated loader does not expose these options.
+including while a connection string promise is pending. In the distribution, `updateCfg` can change
+`httpXHROverride` and `alwaysUseXhrOverride` at runtime for subsequent attempts (**unreleased**). Class prototype
+data methods are accepted; accessor-based `sendPOST` values are rejected. Each attempt captures the
+committed method and receiver at attempt start; updates do not cancel or switch already dispatched
+requests. Mutable state used inside the application's transport remains application-owned. Separate
+SDK Stats requests and generated-loader failure reports retain their own native transports. The
+loader accepts the `alwaysUseXhrOverride` flag (**unreleased**); `httpXHROverride` remains programmatic.
 
 The type-only exports `IXHROverride`, `SendPOSTFunction`, `IPayloadData`, and `OnCompleteCallback`
 describe the AIJS-compatible contract:
@@ -285,9 +292,10 @@ describe the AIJS-compatible contract:
   can cancel application-owned HTTP work.
 
 The extension point follows AIJS's payload and callback shape, not its complete channel policy.
-Configuration remains startup-only; native selection remains Fetch/keepalive Fetch with Beacon
-fallback rather than AIJS's configurable XHR/Fetch/Beacon ordering. Callback results use this
-distribution's existing retry, partial-response, buffering, and OpenTelemetry lifecycle handling.
+Native selection remains Fetch/keepalive Fetch with Beacon fallback rather than AIJS's configurable
+XHR/Fetch/Beacon ordering. Runtime updates apply per instance and do not create or replace a
+destination or identity. Callback results use this distribution's existing retry, partial-response,
+buffering, and OpenTelemetry lifecycle handling.
 
 The sender invokes `sendPOST` under OpenTelemetry tracing suppression. Start any instrumented Fetch
 or XHR request within that call; a transport that defers starting it must preserve suppression itself.
@@ -392,16 +400,21 @@ prevent emission to custom log processors. There is no `traces.sampler` option.
 
 ### Runtime configuration updates
 
+Runtime updates to `corsPolicy`, `customHeaders`, `httpXHROverride`, and `alwaysUseXhrOverride`
+are **unreleased** and are not available in `0.1.0-beta.2`.
+
 The returned handle exposes `updateCfg(patch, mergeExisting = true)`, accepting
 `MicrosoftOpenTelemetryBrowserConfigurationUpdate` and returning
 `Promise<MicrosoftOpenTelemetryBrowserConfigurationUpdateResult>`. Supported paths are
 `samplingPercentage`, `session.inactivityTimeout`, `session.maxDuration` and
-`azureMonitor.disableBeacon`, plus the exact root aliases `sessionRenewalMs`, `sessionExpirationMs`
-and `onunloadDisableBeacon`, followed by the root collection gates `disableFetchTracking` and
-`disableAjaxTracking`. Only the session aliases also work at npm initialization; see
+`azureMonitor.disableBeacon`, `azureMonitor.corsPolicy`, `azureMonitor.customHeaders`,
+`azureMonitor.httpXHROverride` and `azureMonitor.alwaysUseXhrOverride`, plus the exact root aliases
+`sessionRenewalMs`, `sessionExpirationMs` and `onunloadDisableBeacon`, followed by the root
+collection gates `disableFetchTracking` and `disableAjaxTracking`. Only the session aliases also
+work at npm initialization; see
 [session options](#session-options) and [destination](#azure-monitor-destination) for defaults and
-conflict handling. The runtime Azure Monitor patch is limited to
-`azureMonitor?: { disableBeacon?: boolean | undefined } | undefined`.
+conflict handling. `azureMonitor.connectionString`, `azureMonitor.initTimeOut` and
+`azureMonitor.initInMemoMaxSize` remain startup-only.
 
 - Merge mode (the default) preserves omitted fields, including nested session and Azure Monitor
   fields. `{ session: {} }` and `{ azureMonitor: {} }` are no-ops.
@@ -412,19 +425,27 @@ conflict handling. The runtime Azure Monitor patch is limited to
   lifetimes without changing sampling.
 - Explicit `azureMonitor.disableBeacon: undefined`, `azureMonitor: undefined` or
   `onunloadDisableBeacon: undefined` resets beacon policy to `false`, not to the startup value.
-  These resets participate in native/alias conflict checks; they do not disable the destination.
+  Explicit own `undefined` for `azureMonitor.corsPolicy`, `azureMonitor.customHeaders`,
+  `azureMonitor.httpXHROverride`, and `azureMonitor.alwaysUseXhrOverride` resets each field to its
+  default. A `customHeaders` update replaces the full list. `azureMonitor: undefined` resets all five request fields together and does not disable
+  or replace the destination.
 - `disableFetchTracking` and `disableAjaxTracking` accept only booleans or explicit `undefined`.
   Both default to `false`; explicit `undefined` resets the corresponding gate to `false`.
   They are runtime-only root options, not initialization or CDN loader flags.
 - Passing `false` as the second argument replaces **only the supported runtime subset**. All
-  omitted sampling, lifetime, beacon and collection-gate fields reset to their defaults, including
-  omitted nested fields; destinations and other startup-only options are unchanged.
+  omitted sampling, lifetime, Azure Monitor request-setting and collection-gate fields reset to
+  their defaults, including omitted nested fields; destinations and other startup-only options are
+  unchanged.
+- Runtime updates validate the full patch before commit. Invalid values (including unsupported
+  `corsPolicy` values and invalid `httpXHROverride` shapes) reject without partial changes.
 
 The frozen result contains readonly `revision` and `changedPaths`. A commit changing any supported
 value increments the per-instance revision once. Changed paths use canonical names in this order:
-`samplingPercentage`, `session.inactivityTimeout`, `session.maxDuration`, `azureMonitor.disableBeacon`,
-`disableFetchTracking`, `disableAjaxTracking`, even when aliases are used. No-op updates retain the
-revision and return `[]` for `changedPaths`.
+`samplingPercentage`, `session.inactivityTimeout`, `session.maxDuration`,
+`azureMonitor.disableBeacon`, `azureMonitor.corsPolicy`, `azureMonitor.customHeaders`,
+`azureMonitor.httpXHROverride`, `azureMonitor.alwaysUseXhrOverride`, `disableFetchTracking`,
+`disableAjaxTracking`, even when aliases are used. No-op updates retain the revision and return
+`[]` for `changedPaths`.
 
 Sampling changes affect subsequent span starts, default Azure Monitor log emissions and new page
 operations. Existing span/page decisions and queued logs are not resampled. A later correlated log
@@ -438,13 +459,15 @@ already due; extending or disabling a check can keep the current ID. Persisted s
 checked against the configured startup lifetime policy during restore. Application-supplied
 record/resource session attributes still take precedence.
 
-Azure Monitor senders read the committed per-instance beacon policy at each fallback attempt,
-including for already queued telemetry and when a keepalive request pending during an update
-later fails. Updates do not cancel or switch an already dispatched request. Keepalive fetch stays
-first, regular fetch is unaffected, and shared keepalive capacity, payload limits, retries and SDK
-stats behavior are unchanged. A policy update sends no network request, recreates no destination
-or provider, and cannot create an Azure Monitor destination if none was configured. Custom
-exporters and standalone exporter options are unaffected.
+Azure Monitor senders read the committed per-instance request settings for each new attempt,
+including retries and buffered telemetry replay attempts. Updates do not cancel or switch an
+already dispatched request. Native transport preference is unchanged unless a valid override is
+forced; shared keepalive capacity, payload limits, retry policy and SDK Stats behavior are unchanged. A request-setting
+update sends no network request, recreates no destination or provider, and cannot create an Azure
+Monitor destination if none was configured. Compression and payload assembly are attempt-bound: an
+asynchronous attempt continues with the values captured when that attempt started. Beacon fallback
+continues to read the latest committed `disableBeacon` policy. Custom exporters and standalone
+exporter options are unaffected.
 
 Setting `disableFetchTracking: true` or `disableAjaxTracking: true` pauses collection for **all**
 registered matching fetch or XHR entries in this instance, including repeated entries. Setting a
@@ -474,7 +497,17 @@ await telemetry.updateCfg({ session: undefined }); // Reset both lifetimes; keep
 await telemetry.updateCfg({ azureMonitor: { disableBeacon: true } }); // Disable only beacon fallback.
 await telemetry.updateCfg({ onunloadDisableBeacon: false }); // Re-enable fallback.
 await telemetry.updateCfg({ azureMonitor: { disableBeacon: undefined } }); // Reset beacon to false.
-await telemetry.updateCfg({ azureMonitor: undefined }); // Reset beacon, not the destination.
+await telemetry.updateCfg({ azureMonitor: { corsPolicy: "same-site" } });
+await telemetry.updateCfg({
+  azureMonitor: { customHeaders: [{ header: "X-Telemetry-Route", value: "web" }] },
+});
+await telemetry.updateCfg({
+  azureMonitor: { httpXHROverride: myOverride, alwaysUseXhrOverride: true },
+});
+await telemetry.updateCfg({
+  azureMonitor: { httpXHROverride: undefined, alwaysUseXhrOverride: undefined },
+});
+await telemetry.updateCfg({ azureMonitor: undefined }); // Reset all request settings, not the destination.
 await telemetry.updateCfg({ disableFetchTracking: true, disableAjaxTracking: true });
 await telemetry.updateCfg({ disableFetchTracking: undefined }); // Reset only the fetch gate to false.
 await telemetry.updateCfg({}, false); // Reset runtime policies, including both gates; keep destinations.
@@ -482,12 +515,13 @@ await telemetry.updateCfg({}, false); // Reset runtime policies, including both 
 
 `session.enabled`, `session.persist` and browser storage flags are not runtime-updateable. Lifetime
 updates cannot enable a disabled session or change persistence; `storage.enabled` and
-`storage.namePrefix` remain unchanged. Only sampling, session lifetimes and Azure Monitor beacon
-fallback policy, plus the two fetch/XHR collection gates, are supported by `updateCfg`.
+`storage.namePrefix` remain unchanged. Only sampling, session lifetimes, the five Azure Monitor
+request settings, and the two fetch/XHR collection gates are supported by `updateCfg`.
 Instrumentation pause/resume and supported add/remove/replace operations use the separate handle
 controls below. The runtime `azureMonitor` subset does not accept `connectionString`, `initTimeOut`
 or `initInMemoMaxSize`, and cannot replace or disable a destination. There is no root
-`connectionString` alias.
+`connectionString` alias. Configuration synchronization remains limited to
+`samplingPercentage`, `disableFetchTracking`, and `disableAjaxTracking`.
 
 ### Optional configuration synchronization
 
@@ -1367,29 +1401,35 @@ unsent is retried by the next page load in the same tab through the `sessionStor
 `getSdkLoaderScript()` is exported from the ESM-only `@microsoft/opentelemetry-browser/snippet` entry.
 It generates a script; it does not itself initialize telemetry in the current page.
 
-| Option                                                                       | Default and behavior                                                                                                                                              |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connectionString`                                                           | Required non-empty string; becomes `cfg.azureMonitor.connectionString`.                                                                                           |
-| `src`                                                                        | This package version's immutable CDN IIFE URL. Custom URLs must expose `Microsoft.OpenTelemetry` as a classic script global.                                      |
-| `crossOrigin`                                                                | `"anonymous"`. Applied to the injected script.                                                                                                                    |
-| `integrity`                                                                  | **Unreleased.** Defaults to the embedded SHA-384 hash for the exact default CDN URL. Other URLs, including major aliases, have no default.                        |
-| `loadDelay`                                                                  | Immediate injection. A nonnegative delay in milliseconds adds nonblocking delayed loading.                                                                        |
-| `cdnFallback`                                                                | `false`. Retry backup Azure Monitor CDN hosts; requires a recognized CDN source URL.                                                                              |
-| `reportLoadFailure`                                                          | `false`. Report an `SDKLoadFailed` exception after bundle load attempts fail.                                                                                     |
-| `samplingPercentage`, `azureMonitor.disableBeacon`, `session`, `userContext` | Same meanings as initialization options above.                                                                                                                    |
-| `diagnostics.consoleLogLevel`                                                | **Unreleased.** Native `DiagLogLevel` values only; omitted uses `INFO`. Other diagnostic keys are rejected. See [SDK diagnostics](#sdk-diagnostics).              |
-| `storage`                                                                    | Same `enabled` and `namePrefix` settings as initialization options above.                                                                                         |
-| `redactQueryParams`                                                          | Same additional sensitive parameter names as initialization options above.                                                                                        |
-| `cookieCfg`                                                                  | Data-only settings: `enabled`, `domain`, `path`, `ignoreCookies`, `blockedCookies`, `disableCookieDefer`. Cookie hooks are not supported by the snippet.          |
-| `pageView`                                                                   | Data-only settings: `enabled`, `autoTrackPageVisitTime` (default `false`), `redactedQueryParams`, `softNavigationSettleTimeoutMs`, `useNavigationApiIfAvailable`. |
-| `instrumentationOptions`                                                     | JSON-only helper settings. Omitted: fetch/XHR defaults.                                                                                                           |
-| `resourceAttributes`                                                         | String, number or boolean attributes converted into a resource by the bundle.                                                                                     |
+| Option                                                                                                                     | Default and behavior                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connectionString`                                                                                                         | Required non-empty string; becomes `cfg.azureMonitor.connectionString`.                                                                                           |
+| `src`                                                                                                                      | This package version's immutable CDN IIFE URL. Custom URLs must expose `Microsoft.OpenTelemetry` as a classic script global.                                      |
+| `crossOrigin`                                                                                                              | `"anonymous"`. Applied to the injected script.                                                                                                                    |
+| `integrity`                                                                                                                | **Unreleased.** Defaults to the embedded SHA-384 hash for the exact default CDN URL. Other URLs, including major aliases, have no default.                        |
+| `loadDelay`                                                                                                                | Immediate injection. A nonnegative delay in milliseconds adds nonblocking delayed loading.                                                                        |
+| `cdnFallback`                                                                                                              | `false`. Retry backup Azure Monitor CDN hosts; requires a recognized CDN source URL.                                                                              |
+| `reportLoadFailure`                                                                                                        | `false`. Report an `SDKLoadFailed` exception after bundle load attempts fail.                                                                                     |
+| `samplingPercentage`, `session`, `userContext`                                                                             | Same meanings as initialization options above.                                                                                                                    |
+| `azureMonitor.disableBeacon`, `azureMonitor.corsPolicy`, `azureMonitor.customHeaders`, `azureMonitor.alwaysUseXhrOverride` | Data-only initialization values accepted by the loader. `alwaysUseXhrOverride` has no effect unless a valid programmatic override exists.                         |
+| `diagnostics.consoleLogLevel`                                                                                              | **Unreleased.** Native `DiagLogLevel` values only; omitted uses `INFO`. Other diagnostic keys are rejected. See [SDK diagnostics](#sdk-diagnostics).              |
+| `storage`                                                                                                                  | Same `enabled` and `namePrefix` settings as initialization options above.                                                                                         |
+| `redactQueryParams`                                                                                                        | Same additional sensitive parameter names as initialization options above.                                                                                        |
+| `cookieCfg`                                                                                                                | Data-only settings: `enabled`, `domain`, `path`, `ignoreCookies`, `blockedCookies`, `disableCookieDefer`. Cookie hooks are not supported by the snippet.          |
+| `pageView`                                                                                                                 | Data-only settings: `enabled`, `autoTrackPageVisitTime` (default `false`), `redactedQueryParams`, `softNavigationSettleTimeoutMs`, `useNavigationApiIfAvailable`. |
+| `instrumentationOptions`                                                                                                   | JSON-only helper settings. Omitted: fetch/XHR defaults.                                                                                                           |
+| `resourceAttributes`                                                                                                       | String, number or boolean attributes converted into a resource by the bundle.                                                                                     |
 
 The generator accepts JSON-serializable settings, not functions or regular expressions. Processors,
 exporters, context managers, propagators and resource detectors require npm-based initialization.
-Loader options are unchanged: use `azureMonitor.disableBeacon`, not the root `onunloadDisableBeacon`
-alias supported only by runtime updates. `disableFetchTracking` and `disableAjaxTracking` are also
-runtime-only and are not accepted by the loader or its generated initialization `cfg`.
+Loader `cfg.azureMonitor` supports `disableBeacon` and three **unreleased** data settings:
+`corsPolicy`, `customHeaders`, and `alwaysUseXhrOverride`. The generator validates supported
+values and omits unrecognized JSON-compatible data keys. It rejects `httpXHROverride` and
+`sdkStats` in loader configuration. Set a transport callback through direct SDK initialization or
+the unreleased runtime `updateCfg` support instead.
+Use `azureMonitor.disableBeacon`, not the root `onunloadDisableBeacon` alias supported only by
+runtime updates. `disableFetchTracking` and `disableAjaxTracking` are also runtime-only and are
+not accepted by the loader or its generated initialization `cfg`.
 `extensionConfig.AppInsightsCfgSyncPlugin` is also npm startup-only and is not accepted by the
 loader or generated configuration.
 The generated configuration's `cfg` holds initialization options; `instrumentationOptions` and

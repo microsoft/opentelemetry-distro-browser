@@ -13,6 +13,12 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string;
 export interface SdkLoaderConfig {
     readonly azureMonitor?: {
         readonly disableBeacon?: boolean;
+        readonly customHeaders?: readonly {
+            readonly header: string;
+            readonly value: string;
+        }[];
+        readonly corsPolicy?: "same-origin" | "same-site" | "cross-origin";
+        readonly alwaysUseXhrOverride?: boolean;
     };
     readonly cdnFallback?: boolean;
     readonly connectionString: string;

@@ -41,10 +41,18 @@ export interface IXHROverride {
   sendPOST: SendPOSTFunction;
 }
 
+const snapshots = new WeakMap<IXHROverride, { method: SendPOSTFunction; snapshot: IXHROverride }>();
+
 /** Capture the method before asynchronous startup while preserving its receiver. */
 export function snapshotHttpXHROverride(
   override: IXHROverride | undefined,
 ): IXHROverride | undefined {
   const sendPOST = override?.sendPOST;
-  return typeof sendPOST === "function" ? { sendPOST: sendPOST.bind(override) } : undefined;
+  if (!override || typeof sendPOST !== "function") return undefined;
+  const previous = snapshots.get(override);
+  if (previous?.method === sendPOST) return previous.snapshot;
+  const snapshot = Object.freeze({ sendPOST: sendPOST.bind(override) });
+  snapshots.set(override, { method: sendPOST, snapshot });
+  snapshots.set(snapshot, { method: snapshot.sendPOST, snapshot });
+  return snapshot;
 }

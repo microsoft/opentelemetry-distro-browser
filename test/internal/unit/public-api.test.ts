@@ -298,7 +298,16 @@ it("exposes sampling, session lifetime and unload beacon runtime updates", () =>
       | undefined;
     sessionRenewalMs?: number | undefined;
     sessionExpirationMs?: number | undefined;
-    azureMonitor?: { disableBeacon?: boolean | undefined } | undefined;
+    azureMonitor?:
+      | {
+          disableBeacon?: boolean | undefined;
+          corsPolicy?: "same-origin" | "same-site" | "cross-origin" | undefined;
+          customHeaders?:
+            readonly { readonly header: string; readonly value: string }[] | undefined;
+          httpXHROverride?: IXHROverride | undefined;
+          alwaysUseXhrOverride?: boolean | undefined;
+        }
+      | undefined;
     onunloadDisableBeacon?: boolean | undefined;
     disableFetchTracking?: boolean | undefined;
     disableAjaxTracking?: boolean | undefined;
@@ -308,7 +317,9 @@ it("exposes sampling, session lifetime and unload beacon runtime updates", () =>
   >().toEqualTypeOf<"inactivityTimeout" | "maxDuration">();
   expectTypeOf<
     keyof NonNullable<MicrosoftOpenTelemetryBrowserConfigurationUpdate["azureMonitor"]>
-  >().toEqualTypeOf<"disableBeacon">();
+  >().toEqualTypeOf<
+    "disableBeacon" | "corsPolicy" | "customHeaders" | "httpXHROverride" | "alwaysUseXhrOverride"
+  >();
   expectTypeOf<MicrosoftOpenTelemetryBrowser["updateCfg"]>().toEqualTypeOf<
     (
       patch: MicrosoftOpenTelemetryBrowserConfigurationUpdate,

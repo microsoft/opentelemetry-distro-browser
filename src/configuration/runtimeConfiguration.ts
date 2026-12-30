@@ -2,6 +2,12 @@
 // Licensed under the MIT License.
 
 import { validateSamplingPercentage } from "../sampling.js";
+import { snapshotHttpXHROverride, type IXHROverride } from "../exporter/httpXHROverride.js";
+import {
+  normalizeCorsPolicy,
+  normalizeCustomHeaders,
+  type IngestionRequestSettings,
+} from "../exporter/requestSettings.js";
 
 /**
  * Supported runtime updates. Explicit undefined restores the corresponding native default.
@@ -21,8 +27,18 @@ export interface MicrosoftOpenTelemetryBrowserConfigurationUpdate {
   sessionRenewalMs?: number | undefined;
   /** Application Insights maximum lifetime in milliseconds; zero restores 24 hours. */
   sessionExpirationMs?: number | undefined;
-  /** Azure Monitor unload policy only. Undefined restores sendBeacon fallback. */
-  azureMonitor?: { disableBeacon?: boolean | undefined } | undefined;
+  /** Request settings for subsequent ingestion attempts. Undefined resets all request settings. */
+  azureMonitor?:
+    | {
+        disableBeacon?: boolean | undefined;
+        corsPolicy?: "same-origin" | "same-site" | "cross-origin" | undefined;
+        /** Replaces the complete header list; undefined clears custom headers. */
+        customHeaders?: readonly { readonly header: string; readonly value: string }[] | undefined;
+        /** Captures the method and receiver before queueing. Undefined removes the override. */
+        httpXHROverride?: IXHROverride | undefined;
+        alwaysUseXhrOverride?: boolean | undefined;
+      }
+    | undefined;
   /** Application Insights alias for azureMonitor.disableBeacon. Defaults to false. */
   onunloadDisableBeacon?: boolean | undefined;
   /** Stops new calls collected by registered fetch instrumentations. Defaults to false. */
@@ -42,7 +58,10 @@ export interface MicrosoftOpenTelemetryBrowserConfigurationUpdateResult {
 
 const defaults = { inactivityTimeout: 1800, maxDuration: 86400 };
 type Lifetimes = typeof defaults;
-interface CapturedUpdate extends Partial<Lifetimes> {
+type MutableRequestSettings = {
+  -readonly [K in keyof IngestionRequestSettings]?: IngestionRequestSettings[K];
+};
+interface CapturedUpdate extends Partial<Lifetimes>, MutableRequestSettings {
   samplingPercentage?: number | undefined;
   disableBeacon?: boolean;
   disableFetchTracking?: boolean;
@@ -50,6 +69,60 @@ interface CapturedUpdate extends Partial<Lifetimes> {
 }
 
 const networkGates = ["disableFetchTracking", "disableAjaxTracking"] as const;
+const requestFields = [
+  "disableBeacon",
+  "corsPolicy",
+  "customHeaders",
+  "httpXHROverride",
+  "alwaysUseXhrOverride",
+] as const;
+
+function captureHeaders(value: unknown): IngestionRequestSettings["customHeaders"] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new TypeError("azureMonitor.customHeaders must be an array.");
+  const entries: { header: string; value: string }[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    if (!descriptor || !("value" in descriptor)) {
+      throw new TypeError("azureMonitor.customHeaders entries must be data properties.");
+    }
+    const entry = fields(descriptor.value, "azureMonitor.customHeaders.", ["header", "value"]);
+    if (typeof entry.header !== "string" || typeof entry.value !== "string") {
+      throw new TypeError("Custom header names and values must be strings.");
+    }
+    entries.push({ header: entry.header, value: entry.value });
+  }
+  const headers = normalizeCustomHeaders(entries);
+  return Object.keys(headers).length ? headers : undefined;
+}
+
+function captureOverride(value: unknown): IXHROverride | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object") {
+    throw new TypeError("azureMonitor.httpXHROverride must provide sendPOST.");
+  }
+  let owner: object | null = value;
+  while (owner) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, "sendPOST");
+    if (descriptor) {
+      if (!("value" in descriptor) || typeof descriptor.value !== "function") break;
+      return snapshotHttpXHROverride(value as IXHROverride);
+    }
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+  throw new TypeError("azureMonitor.httpXHROverride.sendPOST must be a function data property.");
+}
+
+function sameRequestSetting(key: (typeof requestFields)[number], left: unknown, right: unknown) {
+  if (left === right) return true;
+  if (key !== "customHeaders" || !left || !right) return false;
+  const a = left as Readonly<Record<string, string>>;
+  const b = right as Readonly<Record<string, string>>;
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((name) => a[name] === b[name])
+  );
+}
 
 /** Captures own data properties before queuing, without invoking application getters. */
 export function fields(
@@ -76,7 +149,10 @@ export function fields(
   return result;
 }
 
-function capture(patch: MicrosoftOpenTelemetryBrowserConfigurationUpdate): CapturedUpdate {
+function capture(
+  patch: MicrosoftOpenTelemetryBrowserConfigurationUpdate,
+  deferHeaderErrors = false,
+): CapturedUpdate {
   const input = fields(patch, "", [
     "samplingPercentage",
     "session",
@@ -132,9 +208,34 @@ function capture(patch: MicrosoftOpenTelemetryBrowserConfigurationUpdate): Captu
   }
   const azureMonitor = Object.hasOwn(input, "azureMonitor")
     ? input.azureMonitor === undefined
-      ? { disableBeacon: undefined }
-      : fields(input.azureMonitor, "azureMonitor.", ["disableBeacon"])
+      ? Object.fromEntries(requestFields.map((key) => [key, undefined]))
+      : fields(input.azureMonitor, "azureMonitor.", requestFields)
     : {};
+  if (Object.hasOwn(azureMonitor, "corsPolicy")) {
+    const value = azureMonitor.corsPolicy;
+    result.corsPolicy = normalizeCorsPolicy(value);
+    if (value !== undefined && result.corsPolicy === undefined) {
+      throw new TypeError(
+        "azureMonitor.corsPolicy must be same-origin, same-site or cross-origin.",
+      );
+    }
+  }
+  if (Object.hasOwn(azureMonitor, "customHeaders")) {
+    try {
+      result.customHeaders = captureHeaders(azureMonitor.customHeaders);
+    } catch (error) {
+      if (!deferHeaderErrors) throw error;
+      result.customHeaders = null;
+    }
+  }
+  if (Object.hasOwn(azureMonitor, "httpXHROverride"))
+    result.httpXHROverride = captureOverride(azureMonitor.httpXHROverride);
+  if (Object.hasOwn(azureMonitor, "alwaysUseXhrOverride")) {
+    const value = azureMonitor.alwaysUseXhrOverride;
+    if (value !== undefined && typeof value !== "boolean")
+      throw new TypeError("azureMonitor.alwaysUseXhrOverride must be a boolean.");
+    result.alwaysUseXhrOverride = value || undefined;
+  }
   for (const [source, key, path] of [
     [azureMonitor, "disableBeacon", "azureMonitor.disableBeacon"],
     [input, "onunloadDisableBeacon", "onunloadDisableBeacon"],
@@ -160,7 +261,7 @@ function snapshot(
   previous?: {
     readonly samplingPercentage: number | undefined;
     readonly session: Lifetimes;
-    readonly azureMonitor: { readonly disableBeacon: boolean };
+    readonly azureMonitor: IngestionRequestSettings;
     readonly disableFetchTracking: boolean;
     readonly disableAjaxTracking: boolean;
   },
@@ -178,8 +279,14 @@ function snapshot(
         defaults.inactivityTimeout,
       maxDuration: update.maxDuration ?? previous?.session.maxDuration ?? defaults.maxDuration,
     }),
-    azureMonitor: Object.freeze({
+    azureMonitor: Object.freeze<IngestionRequestSettings>({
       disableBeacon: update.disableBeacon ?? previous?.azureMonitor.disableBeacon ?? false,
+      ...Object.fromEntries(
+        requestFields.slice(1).flatMap((key) => {
+          const value = Object.hasOwn(update, key) ? update[key] : previous?.azureMonitor[key];
+          return value === undefined ? [] : [[key, value]];
+        }),
+      ),
     }),
   });
 }
@@ -190,8 +297,9 @@ export function createRuntimeConfiguration(
   isStopped: () => boolean,
   applyNetworkGates?: (next: ReturnType<typeof snapshot>) => void,
   protectSampling = false,
+  deferHeaderErrors = false,
 ) {
-  let current = snapshot(capture(initial));
+  let current = snapshot(capture(initial, deferHeaderErrors));
   let revision = 0;
   let queue = Promise.resolve();
   const protectedPaths = new Set<string>(protectSampling ? ["samplingPercentage"] : []);
@@ -242,8 +350,10 @@ export function createRuntimeConfiguration(
       for (const key of Object.keys(defaults) as (keyof Lifetimes)[]) {
         if (next.session[key] !== current.session[key]) changedPaths.push(`session.${key}`);
       }
-      if (next.azureMonitor.disableBeacon !== current.azureMonitor.disableBeacon)
-        changedPaths.push("azureMonitor.disableBeacon");
+      for (const key of requestFields) {
+        if (!sameRequestSetting(key, next.azureMonitor[key], current.azureMonitor[key]))
+          changedPaths.push(`azureMonitor.${key}`);
+      }
       const gatesChanged = networkGates.filter((key) => next[key] !== current[key]);
       changedPaths.push(...gatesChanged);
       if (gatesChanged.length) applyNetworkGates?.(next);
